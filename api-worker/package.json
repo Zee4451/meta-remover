@@ -1,0 +1,20 @@
+{
+  "name": "ghostmeta-api-worker",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "GhostMeta AI headless scrubbing API for n8n / automation workflows",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node test-scrub.mjs"
+  },
+  "dependencies": {
+    "express": "^4.21.0",
+    "multer": "^1.4.5-lts.1",
+    "sharp": "^0.33.5"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
