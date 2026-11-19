@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How to Use & Automation Setup Guide — GhostMeta AI</title>
+  <meta name="description" content="Step-by-step interactive setup guide for GhostMeta AI: Browser usage, Local Docker, 24/7 Free Oracle Cloud VPS, and n8n workflow integration.">
+  <meta name="theme-color" content="#7928ca">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="stylesheet" href="styles.css?v=15">
+  <link rel="stylesheet" href="how-to-use.css">
+</head>
+<body>
+  <!-- Ambient background elements -->
+  <div class="ambient-glow" aria-hidden="true"></div>
+  <div class="ambient-grid" aria-hidden="true"></div>
+
+  <div class="guide-container">
+    <!-- Header -->
+    <header class="guide-header">
+      <a href="/" class="brand" aria-label="GhostMeta AI Home">
+        <div class="brand-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">
+            GhostMeta <span class="gradient-text">AI</span>
+            <span class="brand-badge">Setup Guide</span>
+          </div>
+        </div>
+      </a>
+
+      <div class="header-actions">
+        <a href="/" class="btn-header-pill" title="Return to interactive web application">
+          <span>⚡</span>
+          <span class="header-btn-text">Open Web App</span>
+        </a>
+        <a href="https://github.com/Zee4451/meta-remover" target="_blank" rel="noopener noreferrer" class="btn-header-pill" title="View Source on GitHub">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
+          </svg>
+          <span class="header-btn-text">GitHub</span>
+        </a>
+        <button id="guideThemeToggleBtn" class="theme-toggle-btn" aria-label="Toggle light/dark theme" title="Toggle theme">
+          <svg id="themeIconDark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+          <svg id="themeIconLight" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Hero Section -->
+    <section class="guide-hero">
+      <div class="guide-badge">📖 Complete Setup & Automation Manual</div>
+      <h1 class="guide-title">
+        How to Use & Automate <span class="gradient-text">GhostMeta AI</span>
+      </h1>
+      <p class="guide-subtitle">
+        Everything you need to scrub AI metadata, C2PA manifests, and watermarks. Choose your preferred deployment: <strong>Instant Web App</strong>, <strong>Local Docker Container</strong>, <strong>24/7 Free Oracle Cloud VPS</strong>, or <strong>n8n No-Code Workflow</strong>.
+      </p>
+    </section>
+
+    <!-- Live Configuration Variable Customizer Bar -->
+    <section class="config-card" aria-label="Interactive Command Customizer">
+      <div class="config-header">
+        <div class="config-title">
+          <span>⚙️</span> Interactive Command Customizer
+        </div>
+        <div class="config-hint">
+          ✨ Type your server details below — all commands on this page update automatically!
+        </div>
+      </div>
+      <div class="config-grid">
+        <div class="config-field">
+          <label for="cfgHost" class="config-label">Server Host / IP / Domain</label>
+          <input type="text" id="cfgHost" class="config-input" value="localhost" placeholder="e.g. 129.153.45.67 or scrub.yourdomain.com">
+        </div>
+        <div class="config-field">
+          <label for="cfgPort" class="config-label">Worker Port</label>
+          <input type="text" id="cfgPort" class="config-input" value="4100" placeholder="e.g. 4100">
+        </div>
+        <div class="config-field">
+          <label for="cfgKey" class="config-label">API Key (Optional Auth)</label>
+          <input type="text" id="cfgKey" class="config-input" value="" placeholder="Leave blank or type your secret key">
+        </div>
+        <div class="config-field">
+          <label for="cfgMode" class="config-label">Default Scrub Mode</label>
+          <select id="cfgMode" class="config-input" style="cursor: pointer;">
+            <option value="lossless" selected>Lossless (0% Quality Loss)</option>
+            <option value="deep">Deep Scrub (Anti-SynthID Jitter)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- Setup Checklist Progress Tracker -->
+    <div class="progress-card">
+      <div class="progress-label">
+        <span>📋</span> Setup Checklist Progress:
+      </div>
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div class="progress-percent" id="progressPercent">0% (0/0)</div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs-nav" role="tablist">
+      <button class="tab-btn active" data-tab="tab-webapp" role="tab" aria-selected="true">
+        <span>🖥️</span> 1. Web App (Browser)
+      </button>
+      <button class="tab-btn" data-tab="tab-docker" role="tab" aria-selected="false">
+        <span>🐳</span> 2. Local Docker Setup
+      </button>
+      <button class="tab-btn" data-tab="tab-oracle" role="tab" aria-selected="false">
+        <span>☁️</span> 3. 24/7 Free Cloud Server (Oracle Always Free)
+        <span class="tab-badge">Recommended</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-n8n" role="tab" aria-selected="false">
+        <span>⚡</span> 4. n8n Automation Node
+      </button>
+      <button class="tab-btn" data-tab="tab-playground" role="tab" aria-selected="false">
+        <span>🧪</span> 5. API Playground & Health Tester
+      </button>
+    </nav>
+
+    <!-- ====================================================================
+         TAB 1: WEB APP (BROWSER)
+         ==================================================================== -->
+    <div id="tab-webapp" class="tab-content active" role="tabpanel">
+      <div class="feature-cards-grid">
+        <div class="feat-card">
+          <div class="feat-icon">🔒</div>
+          <div class="feat-title">100% Client-Side Privacy</div>
+          <div class="feat-desc">Your files never leave your device. All binary container parsing and pixel cleaning happen directly in your browser memory via WebAssembly and HTML5 Canvas.</div>
+        </div>
+        <div class="feat-card">
+          <div class="feat-icon">💎</div>
+          <div class="feat-title">Zero Visual Quality Loss</div>
+          <div class="feat-desc">Lossless mode rewrites container atoms directly without recompressing image or video streams. 100% bit-for-bit identical resolution, bit depth, and color fidelity.</div>
+        </div>
+        <div class="feat-card">
+          <div class="feat-icon">🎯</div>
+          <div class="feat-title">AI Watermark Inpainting</div>
+          <div class="feat-desc">Auto-detects and seamlessly heals bottom-right AI logos (Google Gemini sparkle, Veo, DALL·E) on images and videos with responsive touch ROI selection.</div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">1</div>
+          <h3 class="step-title">Upload Images or Videos</h3>
+          <label class="step-check" for="chkWeb1">
+            <input type="checkbox" id="chkWeb1"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>Open <a href="/" class="gradient-text" style="font-weight: 600;">GhostMeta AI</a> in any modern desktop or mobile browser. You can ingest media in 4 ways:</p>
+          <ul>
+            <li><strong>Drag & Drop:</strong> Drag any number of files directly into the glowing dropzone.</li>
+            <li><strong>File Browser:</strong> Click anywhere on the dropzone to open your device file picker.</li>
+            <li><strong>Clipboard Paste (Ctrl+V / ⌘+V):</strong> Take a screenshot or copy an image anywhere, then press <code>Ctrl+V</code>.</li>
+            <li><strong>Phone Connect QR:</strong> Click <em>"Phone Connect"</em> in the header to open and install GhostMeta on your mobile device.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">2</div>
+          <h3 class="step-title">Choose Your Cleaning Engine Mode</h3>
+          <label class="step-check" for="chkWeb2">
+            <input type="checkbox" id="chkWeb2"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>GhostMeta gives you two precision scrubbing engines in the Settings panel:</p>
+          <ul>
+            <li><strong>Lossless Container Clean (Recommended):</strong> Strips all C2PA manifest boxes, EXIF, IPTC, XMP, and PNG text chunks at the binary byte level. <em>0% re-encoding, ultra-fast.</em></li>
+            <li><strong>Deep Scrub & Anti-SynthID:</strong> Re-renders media onto a clean Canvas buffer and applies an imperceptible sparse microscopic jitter (±1 LSB, PSNR &gt; 58 dB) to disrupt invisible frequency watermarks.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">3</div>
+          <h3 class="step-title">Clean & Download Instant ZIP</h3>
+          <label class="step-check" for="chkWeb3">
+            <input type="checkbox" id="chkWeb3"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>Click <strong>"Clean All Files"</strong> to process your queue in parallel. Once completed, inspect before/after metadata with the <strong>Radar Inspector</strong> or click <strong>"Download Clean ZIP"</strong> to save all scrubbed files in one click.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         TAB 2: LOCAL DOCKER SETUP
+         ==================================================================== -->
+    <div id="tab-docker" class="tab-content" role="tabpanel">
+      <div class="callout callout-info">
+        💡 <strong>Headless API Worker:</strong> Runs as a standalone Node.js microservice (`/api-worker`). It exposes <code>POST /api/scrub</code> for automated pipelines (n8n, Python, curl) without requiring a browser window or Vercel timeouts.
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">1</div>
+          <h3 class="step-title">Option A: 1-Command Docker Run</h3>
+          <label class="step-check" for="chkDock1">
+            <input type="checkbox" id="chkDock1"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>If you have Docker installed on your Mac, Windows (Docker Desktop), or Linux, start the worker instantly:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">Terminal (Bash / PowerShell)</span>
+              <button class="btn-copy" data-target="codeDockerRun"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeDockerRun"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">2</div>
+          <h3 class="step-title">Option B: Build from Source</h3>
+          <label class="step-check" for="chkDock2">
+            <input type="checkbox" id="chkDock2"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>To build directly from the GitHub repository source code:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">Terminal</span>
+              <button class="btn-copy" data-target="codeDockerBuild"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeDockerBuild"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">3</div>
+          <h3 class="step-title">Option C: Run Alongside Local n8n (Docker Compose)</h3>
+          <label class="step-check" for="chkDock3">
+            <input type="checkbox" id="chkDock3"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>Create a <code>docker-compose.yml</code> file to spin up both GhostMeta API and n8n on your local machine simultaneously:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">docker-compose.yml</span>
+              <button class="btn-copy" data-target="codeDockerCompose"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeDockerCompose"></pre>
+          </div>
+          <p>Then start the stack with:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">Terminal</span>
+              <button class="btn-copy" data-target="codeComposeUp"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeComposeUp">docker compose up -d</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         TAB 3: 24/7 FREE CLOUD SERVER (ORACLE CLOUD ALWAYS FREE)
+         ==================================================================== -->
+    <div id="tab-oracle" class="tab-content" role="tabpanel">
+      <div class="callout callout-tip">
+        🎁 <strong>100% Free Forever:</strong> Oracle Cloud provides an <strong>"Always Free"</strong> tier with <strong>4 OCPU ARM Ampere A1 cores + 24 GB RAM</strong> and 200 GB NVMe storage. It costs <strong>$0/month</strong>, never expires, and easily handles thousands of daily image and video scrubs for n8n!
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">1</div>
+          <h3 class="step-title">Create Your Free Oracle Cloud Compute Instance</h3>
+          <label class="step-check" for="chkOra1">
+            <input type="checkbox" id="chkOra1"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <ol>
+            <li>Go to <a href="https://signup.cloud.oracle.com/" target="_blank" rel="noopener noreferrer" style="color: var(--accent-cyan);">Oracle Cloud Free Tier</a> and create an account.</li>
+            <li>In the Oracle Cloud Dashboard, navigate to <strong>Compute &gt; Instances &gt; Create Instance</strong>.</li>
+            <li><strong>Image:</strong> Choose <strong>Canonical Ubuntu 24.04</strong> or <strong>22.04 LTS</strong>.</li>
+            <li><strong>Shape:</strong> Choose <strong>Ampere VM.Standard.A1.Flex</strong> (e.g. 2 OCPUs, 12 GB RAM) or <strong>VM.Standard.E2.1.Micro</strong> (AMD). Look for the <em>"Always Free Eligible"</em> label.</li>
+            <li><strong>SSH Keys:</strong> Download your private key (<code>ssh-key.key</code>).</li>
+            <li>Click <strong>Create</strong> and wait ~60 seconds for the instance to show <strong>Running</strong>. Note your <strong>Public IP Address</strong>.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">2</div>
+          <h3 class="step-title">Open Port in Oracle Cloud Virtual Cloud Network (VCN)</h3>
+          <label class="step-check" for="chkOra2">
+            <input type="checkbox" id="chkOra2"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>By default, Oracle Cloud blocks all incoming traffic except SSH. You must allow your worker port:</p>
+          <ol>
+            <li>In your Instance details page, click on your <strong>Virtual Cloud Network (VCN)</strong>.</li>
+            <li>Click on <strong>Security Lists &gt; Default Security List</strong>.</li>
+            <li>Click <strong>Add Ingress Rules</strong> and enter:
+              <ul>
+                <li><strong>Source CIDR:</strong> <code>0.0.0.0/0</code></li>
+                <li><strong>IP Protocol:</strong> <code>TCP</code></li>
+                <li><strong>Destination Port Range:</strong> <code class="dynamic-port">4100</code></li>
+                <li><strong>Description:</strong> <code>GhostMeta API Worker</code></li>
+              </ul>
+            </li>
+            <li>Click <strong>Add Ingress Rules</strong>.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">3</div>
+          <h3 class="step-title">Connect via SSH and Open Linux OS Firewall</h3>
+          <label class="step-check" for="chkOra3">
+            <input type="checkbox" id="chkOra3"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>Connect to your VM using your SSH key:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">Terminal</span>
+              <button class="btn-copy" data-target="codeSsh"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeSsh">ssh -i path/to/ssh-key.key ubuntu@&lt;YOUR_ORACLE_IP&gt;</pre>
+          </div>
+          <p>Now open the port in the Ubuntu Linux firewall:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">Terminal (on VM)</span>
+              <button class="btn-copy" data-target="codeOracleFirewall"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeOracleFirewall"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">4</div>
+          <h3 class="step-title">Install Docker & Launch GhostMeta 24/7 Daemon</h3>
+          <label class="step-check" for="chkOra4">
+            <input type="checkbox" id="chkOra4"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>Run these commands on your Oracle Cloud server:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">Terminal (on VM)</span>
+              <button class="btn-copy" data-target="codeOracleDeploy"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeOracleDeploy"># 1. Install Docker & git
+curl -fsSL https://get.docker.com | sh
+sudo usermod -aG docker ubuntu
+newgrp docker
+
+# 2. Clone GhostMeta repository
+git clone https://github.com/Zee4451/meta-remover.git
+cd meta-remover
+
+# 3. Build & Run in Background (Auto-restarts on reboot)
+docker build -f api-worker/Dockerfile -t ghostmeta-api .
+docker run -d \
+  --name ghostmeta-api \
+  --restart unless-stopped \
+  -p 4100:4100 \
+  ghostmeta-api</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">5</div>
+          <h3 class="step-title">Alternative: Run with Systemd (Without Docker)</h3>
+          <label class="step-check" for="chkOra5">
+            <input type="checkbox" id="chkOra5"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>If you prefer running natively via Node.js v20/v22:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">/etc/systemd/system/ghostmeta.service</span>
+              <button class="btn-copy" data-target="codeSystemdService"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeSystemdService"></pre>
+          </div>
+          <p>Enable and start the service:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">Terminal</span>
+              <button class="btn-copy" data-target="codeSystemdStart"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeSystemdStart">sudo systemctl daemon-reload
+sudo systemctl enable --now ghostmeta
+sudo systemctl status ghostmeta</pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         TAB 4: N8N AUTOMATION NODE
+         ==================================================================== -->
+    <div id="tab-n8n" class="tab-content" role="tabpanel">
+      <div class="callout callout-info">
+        ⚡ <strong>Plug & Play No-Code:</strong> Use the standard n8n <strong>HTTP Request</strong> node to pipe any image or video through GhostMeta AI. It strips C2PA manifests, ChatGPT/Midjourney prompts, and SynthID tags automatically before saving or posting to social media.
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">1</div>
+          <h3 class="step-title">HTTP Request Node Configuration in n8n</h3>
+          <label class="step-check" for="chkN8n1">
+            <input type="checkbox" id="chkN8n1"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>Add an <strong>HTTP Request</strong> node in your n8n workflow and enter these parameters:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">n8n Node Parameters</span>
+              <button class="btn-copy" data-target="codeN8nConfig"><span>📋</span> Copy</button>
+            </div>
+            <pre class="code-content" id="codeN8nConfig"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">2</div>
+          <h3 class="step-title">Ready-to-Paste n8n Workflow JSON</h3>
+          <label class="step-check" for="chkN8n2">
+            <input type="checkbox" id="chkN8n2"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <p>Click the button below to copy the complete workflow JSON, then simply press <kbd>Ctrl+V</kbd> (or <kbd>⌘+V</kbd>) directly on your n8n canvas:</p>
+          <div class="code-block">
+            <div class="code-header">
+              <span class="code-title">n8n-workflow-ghostmeta.json</span>
+              <button class="btn-copy" data-target="codeN8nJson"><span>📋</span> Copy Workflow JSON</button>
+            </div>
+            <pre class="code-content" id="codeN8nJson" style="max-height: 280px;"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <div class="step-header">
+          <div class="step-number">3</div>
+          <h3 class="step-title">Popular Production Automation Recipes</h3>
+          <label class="step-check" for="chkN8n3">
+            <input type="checkbox" id="chkN8n3"> Mark as done
+          </label>
+        </div>
+        <div class="step-body">
+          <ul>
+            <li><strong>AI Image Generation Pipeline:</strong> Midjourney / Stable Diffusion / Flux API node &rarr; <em>GhostMeta HTTP Request</em> &rarr; Upload clean file to Google Drive or AWS S3.</li>
+            <li><strong>Telegram / Discord AI Scrubber Bot:</strong> Telegram Trigger (new photo/video received) &rarr; <em>GhostMeta HTTP Request</em> &rarr; Re-send clean media without prompts or C2PA credentials.</li>
+            <li><strong>Folder Auto-Watcher:</strong> Nextcloud / Dropbox Watch Folder node &rarr; <em>GhostMeta HTTP Request</em> &rarr; Write scrubbed file into <code>/Cleaned/</code> directory.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         TAB 5: API PLAYGROUND & HEALTH TESTER
+         ==================================================================== -->
+    <div id="tab-playground" class="tab-content" role="tabpanel">
+      <!-- Live Health Tester -->
+      <div class="tester-box">
+        <h3 style="margin-bottom: 12px; font-family: var(--font-display); font-size: 1.2rem; display: flex; align-items: center; gap: 8px;">
+          <span>⚡</span> Live API /health Connectivity Tester
+        </h3>
+        <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 16px;">
+          Verify that your local or Oracle Cloud GhostMeta API Worker is reachable and healthy:
+        </p>
+        <div class="tester-row">
+          <input type="text" id="testerUrl" class="tester-input" placeholder="http://localhost:4100">
+          <input type="text" id="testerKey" class="tester-input" placeholder="API Key (if required)" style="max-width: 220px;">
+          <button id="pingBtn" class="btn-tester">
+            <span>⚡</span> Ping /health
+          </button>
+        </div>
+        <div class="tester-result" id="testerResult">Click "Ping /health" to test connectivity to your worker.</div>
+      </div>
+
+      <!-- Quick Command Snippets -->
+      <div class="step-card">
+        <h3 class="step-title" style="margin-bottom: 12px;">cURL Examples</h3>
+        <p style="color: var(--text-secondary); margin-bottom: 8px;"><strong>1. Standard Lossless Clean (0% quality loss):</strong></p>
+        <div class="code-block">
+          <div class="code-header">
+            <span class="code-title">Terminal</span>
+            <button class="btn-copy" data-target="codeCurlLossless"><span>📋</span> Copy</button>
+          </div>
+          <pre class="code-content" id="codeCurlLossless"></pre>
+        </div>
+
+        <p style="color: var(--text-secondary); margin-bottom: 8px; margin-top: 20px;"><strong>2. Deep Scrub (Micro-Frequency Anti-SynthID Jitter):</strong></p>
+        <div class="code-block">
+          <div class="code-header">
+            <span class="code-title">Terminal</span>
+            <button class="btn-copy" data-target="codeCurlDeep"><span>📋</span> Copy</button>
+          </div>
+          <pre class="code-content" id="codeCurlDeep"></pre>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <h3 class="step-title" style="margin-bottom: 12px;">Python Automation Script</h3>
+        <div class="code-block">
+          <div class="code-header">
+            <span class="code-title">python-cleaner.py</span>
+            <button class="btn-copy" data-target="codePython"><span>📋</span> Copy</button>
+          </div>
+          <pre class="code-content" id="codePython"></pre>
+        </div>
+      </div>
+
+      <div class="step-card">
+        <h3 class="step-title" style="margin-bottom: 12px;">Node.js / TypeScript Script</h3>
+        <div class="code-block">
+          <div class="code-header">
+            <span class="code-title">node-cleaner.mjs</span>
+            <button class="btn-copy" data-target="codeNodeJs"><span>📋</span> Copy</button>
+          </div>
+          <pre class="code-content" id="codeNodeJs"></pre>
+        </div>
+      </div>
+    </div>
+
+    <!-- Footer Navigation -->
+    <footer style="margin-top: 60px; padding-top: 24px; border-top: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;">
+      <div style="color: var(--text-muted); font-size: 0.88rem;">
+        GhostMeta AI &copy; 2026. 100% Client-Side &amp; Open Source.
+      </div>
+      <div>
+        <a href="/" class="btn-header-pill">
+          <span>⚡</span> Open Web App
+        </a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Interactive Script -->
+  <script src="js/how-to-use.js"></script>
+</body>
+</html>
