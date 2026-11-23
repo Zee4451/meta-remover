@@ -23,10 +23,19 @@ import sharp from 'sharp';
  * @param {number} height
  */
 export function inpaintGeminiWatermarkRaw(data, width, height) {
-  const x1 = Math.round(width * 0.935);
-  const x2 = Math.min(width - 1, Math.round(width * 0.985));
-  const y1 = Math.round(height * 0.935);
-  const y2 = Math.min(height - 1, Math.round(height * 0.985));
+  // Official Google Gemini layout:
+  // Large tier (>= 768px): logoSize 96px, margin 64px from right and bottom
+  // Standard tier (< 768px): logoSize 48px, margin 32px from right and bottom
+  const isLarge = width >= 768 && height >= 768;
+  const logoSize = isLarge ? 96 : 48;
+  const marginR = isLarge ? 64 : 32;
+  const marginB = isLarge ? 64 : 32;
+  const pad = isLarge ? 10 : 6;
+
+  const x1 = Math.max(0, width - marginR - logoSize - pad);
+  const x2 = Math.min(width - 1, width - marginR + pad);
+  const y1 = Math.max(0, height - marginB - logoSize - pad);
+  const y2 = Math.min(height - 1, height - marginB + pad);
 
   const boxW = x2 - x1 + 1;
   const boxH = y2 - y1 + 1;

@@ -243,13 +243,14 @@ export class WatermarkRemover {
       return { x, y, w, h };
     }
 
-    // Requirement 1 & 3: Tight Search ROI (Bottom-Right 10% x 10% only for Gemini / Bottom-Right)
-    // Restricting detection zone to bottom-right 10% width x 10% height completely isolates the
-    // Gemini diamond sparkle (✦) and guarantees footer text, captions, and mockup boundaries are 100% untouched.
+    // Official Google Gemini / Imagen Watermark Layout:
+    // Watermark sits at (width - marginRight - logoSize), which reaches up to 160px from edges on 1K/2K images.
+    // Search ROI covers 22% of the corner (min 72px) so the full watermark and its surrounding
+    // background are completely inside the ROI, while leaving >78% of the canvas untouched.
     if (corner === 'gemini' || corner === 'bottom-right') {
-      const minDim = 60; // minimum 60px to cleanly bound small test icons and prevent border clipping
-      const w = Math.min(width, Math.max(minDim, Math.round(width * 0.10)));
-      const h = Math.min(height, Math.max(minDim, Math.round(height * 0.10)));
+      const minDim = 72;
+      const w = Math.min(width, Math.max(minDim, Math.round(width * 0.22)));
+      const h = Math.min(height, Math.max(minDim, Math.round(height * 0.22)));
       return { x: width - w, y: height - h, w, h };
     }
 
@@ -290,13 +291,14 @@ export class WatermarkRemover {
       sat[i] = Math.max(r, g, b) - Math.min(r, g, b);
     }
 
-    const baseR = Math.round(Math.min(w, h) * 0.12);
+    const baseR = Math.round(Math.min(w, h) * 0.16);
     const candidateRadii = [
-      Math.max(14, baseR - 6),
+      12, 16, 20, 24, 32, 40, 48,
+      Math.max(14, baseR - 8),
       Math.max(18, baseR),
-      Math.max(22, baseR + 6),
-      Math.max(26, baseR + 12)
-    ];
+      Math.max(24, baseR + 8),
+      Math.max(32, baseR + 16)
+    ].filter(r => r * 2.2 <= Math.min(w, h));
     const uniqueRadii = Array.from(new Set(candidateRadii));
 
     let bestScore = 0;
@@ -436,13 +438,17 @@ export class WatermarkRemover {
     const fH = fullHeight > 0 ? fullHeight : Math.round(h / 0.10);
     const effRoi = roi || { x: fW - w, y: fH - h, w, h };
 
-    // Requirement 3: Dedicated Gemini Corner Preset
-    // Skips fuzzy multi-scale auto-detection and directly applies tight 93.5% -> 98.5% mask
+    // Dedicated Gemini Corner Preset: uses official Google Gemini / Imagen positioning
     if (corner === 'gemini') {
-      const fbX1 = Math.round(fW * 0.935);
-      const fbX2 = Math.round(fW * 0.985);
-      const fbY1 = Math.round(fH * 0.935);
-      const fbY2 = Math.round(fH * 0.985);
+      const isLarge = fW >= 768 && fH >= 768;
+      const logoSize = isLarge ? 96 : 48;
+      const marginR = isLarge ? 64 : 32;
+      const marginB = isLarge ? 64 : 32;
+      const pad = isLarge ? 10 : 6;
+      const fbX1 = Math.max(0, fW - marginR - logoSize - pad);
+      const fbX2 = Math.min(fW - 1, fW - marginR + pad);
+      const fbY1 = Math.max(0, fH - marginB - logoSize - pad);
+      const fbY2 = Math.min(fH - 1, fH - marginB + pad);
 
       const rx1 = Math.max(0, Math.min(w - 1, fbX1 - effRoi.x));
       const rx2 = Math.max(0, Math.min(w - 1, fbX2 - effRoi.x));
@@ -463,8 +469,8 @@ export class WatermarkRemover {
     // 0. Fast Astroid 4-Point Star Watermark Detector (Google Gemini, Veo, Imagen)
     const starResult = this.detect4PointStar(data, w, h, sensitivity);
     if (starResult && starResult.hasWatermark && starResult.count >= 8) {
-      const maxAllowedW = Math.max(38, Math.round(fW * 0.055) + 6);
-      const maxAllowedH = Math.max(38, Math.round(fH * 0.055) + 6);
+      const maxAllowedW = Math.max(48, Math.round(fW * 0.16) + 8);
+      const maxAllowedH = Math.max(48, Math.round(fH * 0.16) + 8);
       if (starResult.star && starResult.star.radius * 2 <= maxAllowedW) {
         return starResult;
       }
@@ -552,11 +558,11 @@ export class WatermarkRemover {
     }
 
     // 3. Connected Component Analysis & Watermark Cluster Isolation
-    // Discards sprawling background edges, shadows, and clothing folds (spanning > 85% of ROI)
+    // Discards sprawling background edges, shadows, and clothing folds (spanning > 55% of ROI)
     const visited = new Uint8Array(totalPixels);
     const components = [];
-    const maxSpanW = Math.max(46, Math.round(w * 0.85));
-    const maxSpanH = Math.max(46, Math.round(h * 0.85));
+    const maxSpanW = Math.round(w * 0.55);
+    const maxSpanH = Math.round(h * 0.55);
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -670,9 +676,10 @@ export class WatermarkRemover {
     const maxPixels = Math.floor(totalPixels * 0.30);
     let hasWatermark = validWatermarks.length > 0 && filteredCount >= minPixels && filteredCount <= maxPixels;
 
-    // Requirement 2: Mask Size Hard Cap Clamp (Max 5.5% Clamp)
-    // Auto-detected bounding box must not exceed 5.5% width x 5.5% height (+ feather padding).
-    // If the detector merged footer text or cream background, discard that box and use tight fallback box (93.5% -> 98.5%).
+    // Mask Size Clamp:
+    // Auto-detected bounding box must not exceed 15% width x 15% height (+ feather padding).
+    // If the detector merged sprawling footer text or edges (>15%), discard that oversized box
+    // and apply the official Gemini fallback coordinates.
     if (hasWatermark) {
       let minX = w, maxX = -1, minY = h, maxY = -1;
       for (let y = 0; y < h; y++) {
@@ -688,15 +695,20 @@ export class WatermarkRemover {
 
       const compW = maxX >= minX ? (maxX - minX + 1) : 0;
       const compH = maxY >= minY ? (maxY - minY + 1) : 0;
-      const maxAllowedW = Math.max(38, Math.round(fW * 0.055) + 6);
-      const maxAllowedH = Math.max(38, Math.round(fH * 0.055) + 6);
+      const maxAllowedW = Math.max(48, Math.round(fW * 0.15) + 8);
+      const maxAllowedH = Math.max(48, Math.round(fH * 0.15) + 8);
 
       if (compW > maxAllowedW || compH > maxAllowedH) {
-        // Discard oversized box that accidentally engulfed footer text / light background
-        const fullFbX1 = Math.round(fW * 0.935);
-        const fullFbX2 = Math.round(fW * 0.985);
-        const fullFbY1 = Math.round(fH * 0.935);
-        const fullFbY2 = Math.round(fH * 0.985);
+        // Discard oversized box that accidentally engulfed footer text / sprawling edges
+        const isLarge = fW >= 768 && fH >= 768;
+        const logoSize = isLarge ? 96 : 48;
+        const marginR = isLarge ? 64 : 32;
+        const marginB = isLarge ? 64 : 32;
+        const pad = isLarge ? 10 : 6;
+        const fullFbX1 = Math.max(0, fW - marginR - logoSize - pad);
+        const fullFbX2 = Math.min(fW - 1, fW - marginR + pad);
+        const fullFbY1 = Math.max(0, fH - marginB - logoSize - pad);
+        const fullFbY2 = Math.min(fH - 1, fH - marginB + pad);
 
         const rx1 = Math.max(0, Math.min(w - 1, fullFbX1 - effRoi.x));
         const rx2 = Math.max(0, Math.min(w - 1, fullFbX2 - effRoi.x));
