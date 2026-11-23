@@ -228,7 +228,7 @@ async function main() {
       }
     });
     child.stderr.on('data', (data) => {
-      // Sharp native warnings are OK; swallow them
+      console.error('[child stderr]', data.toString());
     });
     setTimeout(() => { if (!started) { started = true; resolve(); } }, 5000);
   });
@@ -303,18 +303,26 @@ async function main() {
     ok(deepRes.body[0] === 0x89 && deepRes.body[1] === 0x50, 'Deep scrub output has valid PNG signature');
     ok(!bufferContains(deepRes.body, 'ComfyUI'), 'Deep scrub output: "ComfyUI" 100% absent');
 
-    // ── Test 5: Missing file → 400 ─────────────────────────────
-    console.log('\n[Test 5] POST /api/scrub with no file → 400...');
+    // ── Test 5: Dedicated Gemini Watermark Preset (?watermark=gemini) ──
+    console.log('\n[Test 5] POST /api/scrub?watermark=gemini — Gemini watermark inpainting...');
+    const geminiRes = await postFile(`${BASE}/api/scrub?watermark=gemini`, 'file', 'gemini-watermark.png', 'image/png', pngFixture);
+    ok(geminiRes.status === 200, `Gemini watermark scrub returns HTTP 200 (got ${geminiRes.status})`);
+    ok(geminiRes.headers['x-ghostmeta-watermark'] === 'gemini-inpainted', 'X-GhostMeta-Watermark header is "gemini-inpainted"');
+    ok(geminiRes.body.length > 0, `Gemini watermark scrub output is non-empty (${geminiRes.body.length} bytes)`);
+    ok(geminiRes.body[0] === 0x89 && geminiRes.body[1] === 0x50, 'Gemini watermark scrub output has valid PNG signature');
+
+    // ── Test 6: Missing file → 400 ─────────────────────────────
+    console.log('\n[Test 6] POST /api/scrub with no file → 400...');
     const noFileRes = await httpGet(`${BASE}/api/scrub`);  // GET instead of POST with file
     ok(noFileRes.status !== 200, `Missing file does not return 200 (got ${noFileRes.status})`);
 
-    // ── Test 6: Unsupported MIME → 415 ──────────────────────────
-    console.log('\n[Test 6] POST /api/scrub with unsupported type → 415...');
+    // ── Test 7: Unsupported MIME → 415 ──────────────────────────
+    console.log('\n[Test 7] POST /api/scrub with unsupported type → 415...');
     const badRes = await postFile(`${BASE}/api/scrub`, 'file', 'test.txt', 'text/plain', Buffer.from('hello'));
     ok(badRes.status === 415, `Unsupported type returns HTTP 415 (got ${badRes.status})`);
 
-    // ── Test 7: API key auth ────────────────────────────────────
-    console.log('\n[Test 7] API key authentication...');
+    // ── Test 8: API key auth ────────────────────────────────────
+    console.log('\n[Test 8] API key authentication...');
     // Start a second server instance with API key enabled
     const child2 = fork(serverPath, [], {
       env: { ...process.env, PORT: '4200', GHOSTMETA_API_KEY: 'test-secret-key-123' },

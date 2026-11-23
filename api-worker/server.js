@@ -106,6 +106,10 @@ app.post('/api/scrub', authGuard, upload.single('file'), async (req, res) => {
     }
 
     const mode = (req.query.mode || req.body?.mode || 'lossless').toLowerCase();
+    const watermarkParam = (req.query.watermark || req.body?.watermark || req.query.corner || req.body?.corner || '').toLowerCase();
+    const isGeminiWatermark = watermarkParam === 'gemini' || watermarkParam === 'sparkle' || watermarkParam === 'diamond';
+    const isWatermarkRequested = isGeminiWatermark || watermarkParam === 'true' || watermarkParam === '1';
+
     const isDeep = mode === 'deep';
     const isImage = mime.startsWith('image/');
 
@@ -120,10 +124,17 @@ app.post('/api/scrub', authGuard, upload.single('file'), async (req, res) => {
       cleanedBytes = entry.cleaner.clean(inputBuffer);
     }
 
-    // ── Step 2 (optional): Deep Scrub via Sharp (images only) ───
+    // ── Step 2 (optional): Deep Scrub & Watermark Inpainting via Sharp (images) ───
     let outputBuffer;
-    if (isDeep && isImage) {
-      outputBuffer = await deepScrubImage(Buffer.from(cleanedBytes), mime);
+    let watermarkInpainted = false;
+    if (isImage && (isDeep || isWatermarkRequested)) {
+      outputBuffer = await deepScrubImage(Buffer.from(cleanedBytes), mime, {
+        watermark: isGeminiWatermark ? 'gemini' : (isWatermarkRequested ? 'gemini' : false),
+        antiSynthID: isDeep
+      });
+      if (isWatermarkRequested) {
+        watermarkInpainted = true;
+      }
     } else {
       outputBuffer = Buffer.from(cleanedBytes);
     }
@@ -135,11 +146,12 @@ app.post('/api/scrub', authGuard, upload.single('file'), async (req, res) => {
     // ── Send cleaned binary ─────────────────────────────────────
     const elapsed = Date.now() - start;
     res.set({
-      'Content-Type':        entry.contentType,
-      'Content-Disposition': `attachment; filename="${outName}"`,
-      'Content-Length':      outputBuffer.length,
-      'X-GhostMeta-Mode':   isDeep ? 'deep-scrub' : 'lossless',
-      'X-GhostMeta-Ms':     String(elapsed),
+      'Content-Type':           entry.contentType,
+      'Content-Disposition':    `attachment; filename="${outName}"`,
+      'Content-Length':         outputBuffer.length,
+      'X-GhostMeta-Mode':      isDeep ? 'deep-scrub' : 'lossless',
+      'X-GhostMeta-Watermark': watermarkInpainted ? 'gemini-inpainted' : 'none',
+      'X-GhostMeta-Ms':        String(elapsed),
     });
 
     return res.send(outputBuffer);

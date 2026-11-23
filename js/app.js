@@ -125,19 +125,18 @@ class App {
     }
 
     // Dynamic paste shortcut: ⌘+V on Mac, Ctrl+V on Windows/Linux, hidden on touch mobile
+    const pasteKbd = document.getElementById('pasteKbd');
     const pasteHint = document.getElementById('pasteHint');
-    if (pasteHint) {
-      const isMac = /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-      const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-      if (isTouch && window.innerWidth < 768) {
-        if (pasteHint.parentElement) {
-          pasteHint.parentElement.style.display = 'none';
-        }
-      } else if (isMac) {
-        pasteHint.textContent = '⌘+V';
-      } else {
-        pasteHint.textContent = 'Ctrl+V';
+    const isMac = /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+    const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    if (isTouch && window.innerWidth < 768) {
+      if (pasteHint) {
+        pasteHint.style.display = 'none';
       }
+    } else if (pasteKbd) {
+      pasteKbd.textContent = isMac ? '⌘+V' : 'Ctrl+V';
+    } else if (pasteHint) {
+      pasteHint.textContent = isMac ? '⌘+V' : 'Ctrl+V';
     }
 
     // Prevent clicks inside sample bar from bubbling to dropzone fileInput

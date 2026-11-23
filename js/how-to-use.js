@@ -231,6 +231,12 @@ WantedBy=multi-user.target`);
   -F "file=@ai-generated-video.mp4" \\
   -o "deep-cleaned-video.mp4"`);
 
+  // 7b. Test Curl Gemini Watermark Removal
+  setBlockText('codeCurlGemini', 
+`curl -X POST "${baseUrl}/api/scrub?watermark=gemini" \\${authHeaderCurl}
+  -F "file=@gemini-sample.png" \\
+  -o "gemini-clean.png"`);
+
   // 8. Python requests automation
   setBlockText('codePython', 
 `import requests

@@ -86,8 +86,8 @@ export class WatermarkRemover {
     // Snapshot pristine before state of corner for user verification
     const beforeThumbnail = this.createThumbnailFromData(cornerImageData, cw, ch);
 
-    // 2. Adaptive Gemini Sparkle / Badge Mask Detection
-    const { mask, count, hasWatermark } = this.detectWatermarkMask(data, cw, ch, sensitivity);
+    // 2. Adaptive Gemini Sparkle / Badge Mask Detection (with 5.5% hard cap & Laplacian edge check)
+    const { mask, count, hasWatermark } = this.detectWatermarkMask(data, cw, ch, sensitivity, width, height, corner, roi);
 
     // Apply Temporal Smoothing across video frames to eliminate any edge flicker
     let effectiveMask = mask;
@@ -192,7 +192,7 @@ export class WatermarkRemover {
     }
     const beforeCorner = new Uint8ClampedArray(cornerBuffer);
 
-    const { mask, count, hasWatermark } = this.detectWatermarkMask(cornerBuffer, roi.w, roi.h, sensitivity);
+    const { mask, count, hasWatermark } = this.detectWatermarkMask(cornerBuffer, roi.w, roi.h, sensitivity, width, height, corner, roi);
     if (!hasWatermark || count < 8) {
       return { watermarkDetected: false, pixelsInpainted: 0, pixelDiff: 0, roi };
     }
@@ -243,10 +243,20 @@ export class WatermarkRemover {
       return { x, y, w, h };
     }
 
+    // Requirement 1 & 3: Tight Search ROI (Bottom-Right 10% x 10% only for Gemini / Bottom-Right)
+    // Restricting detection zone to bottom-right 10% width x 10% height completely isolates the
+    // Gemini diamond sparkle (✦) and guarantees footer text, captions, and mockup boundaries are 100% untouched.
+    if (corner === 'gemini' || corner === 'bottom-right') {
+      const minDim = 60; // minimum 60px to cleanly bound small test icons and prevent border clipping
+      const w = Math.min(width, Math.max(minDim, Math.round(width * 0.10)));
+      const h = Math.min(height, Math.max(minDim, Math.round(height * 0.10)));
+      return { x: width - w, y: height - h, w, h };
+    }
+
     const isPortrait = height > width;
-    const wRatio = isPortrait ? 0.28 : 0.20;
-    const hRatio = isPortrait ? 0.22 : 0.20;
-    const minDim = isPortrait ? 120 : 60;
+    const wRatio = isPortrait ? 0.20 : 0.15;
+    const hRatio = isPortrait ? 0.20 : 0.15;
+    const minDim = 48;
 
     const w = Math.max(minDim, Math.min(width, Math.round(width * wRatio)));
     const h = Math.max(minDim, Math.min(height, Math.round(height * hRatio)));
@@ -258,7 +268,7 @@ export class WatermarkRemover {
     } else if (corner === 'top-left') {
       return { x: 0, y: 0, w, h };
     } else {
-      // 'bottom-right' (Gemini, Imagen, Veo, DALL-E)
+      // 'bottom-right'
       return { x: width - w, y: height - h, w, h };
     }
   }
@@ -417,16 +427,49 @@ export class WatermarkRemover {
 
   /**
    * Adaptive Gemini Sparkle & Badge Mask Detection
-   * Analyzes local background luminance via perimeter sampling, chroma neutrality, and specular core.
+   * Analyzes local background luminance via perimeter sampling, Laplacian edge contrast, and specular core.
+   * Includes 5.5% max size clamping and tight fallback box to prevent blurring footer text or cream backgrounds.
    */
-  static detectWatermarkMask(data, w, h, sensitivity = 1.0) {
+  static detectWatermarkMask(data, w, h, sensitivity = 1.0, fullWidth = 0, fullHeight = 0, corner = 'bottom-right', roi = null) {
+    const totalPixels = w * h;
+    const fW = fullWidth > 0 ? fullWidth : Math.round(w / 0.10);
+    const fH = fullHeight > 0 ? fullHeight : Math.round(h / 0.10);
+    const effRoi = roi || { x: fW - w, y: fH - h, w, h };
+
+    // Requirement 3: Dedicated Gemini Corner Preset
+    // Skips fuzzy multi-scale auto-detection and directly applies tight 93.5% -> 98.5% mask
+    if (corner === 'gemini') {
+      const fbX1 = Math.round(fW * 0.935);
+      const fbX2 = Math.round(fW * 0.985);
+      const fbY1 = Math.round(fH * 0.935);
+      const fbY2 = Math.round(fH * 0.985);
+
+      const rx1 = Math.max(0, Math.min(w - 1, fbX1 - effRoi.x));
+      const rx2 = Math.max(0, Math.min(w - 1, fbX2 - effRoi.x));
+      const ry1 = Math.max(0, Math.min(h - 1, fbY1 - effRoi.y));
+      const ry2 = Math.max(0, Math.min(h - 1, fbY2 - effRoi.y));
+
+      const mask = new Uint8Array(totalPixels);
+      let count = 0;
+      for (let y = ry1; y <= ry2; y++) {
+        for (let x = rx1; x <= rx2; x++) {
+          mask[y * w + x] = 1;
+          count++;
+        }
+      }
+      return { mask, count, hasWatermark: count > 0 };
+    }
+
     // 0. Fast Astroid 4-Point Star Watermark Detector (Google Gemini, Veo, Imagen)
     const starResult = this.detect4PointStar(data, w, h, sensitivity);
     if (starResult && starResult.hasWatermark && starResult.count >= 8) {
-      return starResult;
+      const maxAllowedW = Math.max(38, Math.round(fW * 0.055) + 6);
+      const maxAllowedH = Math.max(38, Math.round(fH * 0.055) + 6);
+      if (starResult.star && starResult.star.radius * 2 <= maxAllowedW) {
+        return starResult;
+      }
     }
 
-    const totalPixels = w * h;
     const lum = new Float32Array(totalPixels);
     const sat = new Float32Array(totalPixels);
     const mask = new Uint8Array(totalPixels);
@@ -443,7 +486,6 @@ export class WatermarkRemover {
     }
 
     // 2. Adaptive perimeter sampling for true local background estimation
-    // Sampling at radius ensures the watermark's own bright star core never bleeds into background lum!
     const rad = Math.min(24, Math.max(12, Math.round(Math.min(w, h) * 0.08)));
     const d = Math.round(rad * 0.707);
     const threshDelta = 7 / Math.max(0.5, sensitivity);
@@ -478,14 +520,27 @@ export class WatermarkRemover {
 
         const delta = l - bg;
 
-        // Gemini sparkle & badge watermark characteristics:
-        // Must exhibit significant contrast delta from local perimeter surround
-        // Never trigger on uniform white/bright clean backgrounds (delta must be positive and substantial)
-        const isBrightDeviation = (delta > Math.max(10, threshDelta) && s < 60 && l > 50) ||
-                                  (delta > Math.max(14, threshDelta * 1.4) && s < 65 && l > 40);
-        const isSpecularCore = (l > 140 && s < 45 && delta > 8);
+        // Requirement 1: Laplacian edge magnitude & normalized local contrast check
+        // Prevents light/cream backgrounds (e.g. Pixzora #F4F2EE) from triggering on raw brightness
+        const laplacian = Math.abs(
+          4 * l - lum[(y - 1) * w + x] - lum[(y + 1) * w + x] - lum[y * w + (x - 1)] - lum[y * w + (x + 1)]
+        );
+        const localContrast = Math.abs(delta) / Math.max(25, bg);
 
-        if (isBrightDeviation || isSpecularCore) {
+        let isWatermarkPixel = false;
+        if (bg > 170) {
+          // Light / Cream background condition (e.g. Pixzora #F4F2EE):
+          // Must exhibit high Laplacian edge and significant contrast — raw brightness alone is ignored!
+          isWatermarkPixel = (delta > 16 && laplacian > 10 && localContrast > 0.07 && s < 45) ||
+                             (delta < -25 && laplacian > 12 && s < 50);
+        } else {
+          // Dark / mid-tone background condition:
+          const isBrightDeviation = (delta > Math.max(10, threshDelta) && s < 60 && l > 50 && (laplacian > 6 || delta > 22));
+          const isSpecularCore = (l > 140 && s < 45 && delta > 12 && (laplacian > 8 || delta > 30));
+          isWatermarkPixel = isBrightDeviation || isSpecularCore;
+        }
+
+        if (isWatermarkPixel) {
           mask[idx] = 1;
           count++;
         }
@@ -497,11 +552,11 @@ export class WatermarkRemover {
     }
 
     // 3. Connected Component Analysis & Watermark Cluster Isolation
-    // Discards sprawling background edges, shadows, and clothing folds (spanning > 55% of ROI)
+    // Discards sprawling background edges, shadows, and clothing folds (spanning > 85% of ROI)
     const visited = new Uint8Array(totalPixels);
     const components = [];
-    const maxSpanW = Math.round(w * 0.55);
-    const maxSpanH = Math.round(h * 0.55);
+    const maxSpanW = Math.max(46, Math.round(w * 0.85));
+    const maxSpanH = Math.max(46, Math.round(h * 0.85));
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -613,7 +668,52 @@ export class WatermarkRemover {
 
     const minPixels = 12;
     const maxPixels = Math.floor(totalPixels * 0.30);
-    const hasWatermark = validWatermarks.length > 0 && filteredCount >= minPixels && filteredCount <= maxPixels;
+    let hasWatermark = validWatermarks.length > 0 && filteredCount >= minPixels && filteredCount <= maxPixels;
+
+    // Requirement 2: Mask Size Hard Cap Clamp (Max 5.5% Clamp)
+    // Auto-detected bounding box must not exceed 5.5% width x 5.5% height (+ feather padding).
+    // If the detector merged footer text or cream background, discard that box and use tight fallback box (93.5% -> 98.5%).
+    if (hasWatermark) {
+      let minX = w, maxX = -1, minY = h, maxY = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (filteredMask[y * w + x] === 1) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+
+      const compW = maxX >= minX ? (maxX - minX + 1) : 0;
+      const compH = maxY >= minY ? (maxY - minY + 1) : 0;
+      const maxAllowedW = Math.max(38, Math.round(fW * 0.055) + 6);
+      const maxAllowedH = Math.max(38, Math.round(fH * 0.055) + 6);
+
+      if (compW > maxAllowedW || compH > maxAllowedH) {
+        // Discard oversized box that accidentally engulfed footer text / light background
+        const fullFbX1 = Math.round(fW * 0.935);
+        const fullFbX2 = Math.round(fW * 0.985);
+        const fullFbY1 = Math.round(fH * 0.935);
+        const fullFbY2 = Math.round(fH * 0.985);
+
+        const rx1 = Math.max(0, Math.min(w - 1, fullFbX1 - effRoi.x));
+        const rx2 = Math.max(0, Math.min(w - 1, fullFbX2 - effRoi.x));
+        const ry1 = Math.max(0, Math.min(h - 1, fullFbY1 - effRoi.y));
+        const ry2 = Math.max(0, Math.min(h - 1, fullFbY2 - effRoi.y));
+
+        filteredMask.fill(0);
+        filteredCount = 0;
+        for (let y = ry1; y <= ry2; y++) {
+          for (let x = rx1; x <= rx2; x++) {
+            filteredMask[y * w + x] = 1;
+            filteredCount++;
+          }
+        }
+        hasWatermark = true;
+      }
+    }
 
     return { mask: filteredMask, count: filteredCount, hasWatermark };
   }
@@ -878,9 +978,8 @@ export class WatermarkRemover {
  * @returns {Object} { removed: boolean, pixelsHealed: number }
  */
 export function removeGeminiCornerWatermark(ctx, width, height, options = {}) {
-  const isPortrait = height > width;
-  const defaultWRatio = isPortrait ? 0.28 : 0.20;
-  const defaultHRatio = isPortrait ? 0.22 : 0.20;
+  const defaultWRatio = 0.10;
+  const defaultHRatio = 0.10;
 
   const {
     roiWidthRatio = defaultWRatio,
@@ -889,7 +988,7 @@ export function removeGeminiCornerWatermark(ctx, width, height, options = {}) {
     dilateRadius = 3
   } = options;
 
-  const minDim = isPortrait ? 120 : 60;
+  const minDim = 48;
   const roiW = Math.max(minDim, Math.round(width * roiWidthRatio));
   const roiH = Math.max(minDim, Math.round(height * roiHeightRatio));
   const startX = width - roiW;

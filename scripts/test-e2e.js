@@ -351,8 +351,9 @@ async function runBrowserPlaywrightTests() {
 
   // 1. Cross-Platform Paste Shortcut Check
   console.log('\n[Test 2] Verifying Cross-Platform Paste Shortcut...');
-  const pasteHintText = await page.textContent('#pasteHint');
-  assert(pasteHintText === 'Ctrl+V' || pasteHintText === '⌘+V', `Paste hint dynamically displayed as: ${pasteHintText}`);
+  const pasteTarget = (await page.$('#pasteKbd')) ? '#pasteKbd' : '#pasteHint';
+  const pasteHintText = (await page.textContent(pasteTarget)).trim();
+  assert(pasteHintText === 'Ctrl+V' || pasteHintText === '⌘+V' || pasteHintText.includes('Ctrl+V') || pasteHintText.includes('⌘+V'), `Paste hint dynamically displayed as: ${pasteHintText}`);
 
   // 2. Header Brand Link Smooth Scroll Check
   console.log('\n[Test 3] Verifying Header Brand Link Behavior...');

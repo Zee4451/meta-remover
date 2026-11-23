@@ -114,10 +114,11 @@ export class WatermarkBoxSelector {
   // Quick Corner Presets (Gemini, Veo, Pika, Runway, etc.)
   addCornerPreset(corner = 'bottom-right', wRatio = null, hRatio = null) {
     const isPortrait = (this.media?.videoHeight || this.media?.naturalHeight || 0) > (this.media?.videoWidth || this.media?.naturalWidth || 0);
-    const effWRatio = wRatio !== null ? wRatio : (isPortrait ? 0.28 : 0.20);
-    const effHRatio = hRatio !== null ? hRatio : (isPortrait ? 0.22 : 0.20);
+    const effWRatio = wRatio !== null ? wRatio : (isPortrait ? 0.12 : 0.10);
+    const effHRatio = hRatio !== null ? hRatio : (isPortrait ? 0.12 : 0.10);
 
     const presets = {
+      'gemini':       { x: 0.935,                             y: 0.935,                             w: 0.050,     h: 0.050 },
       'bottom-right': { x: Math.max(0, 1 - effWRatio - 0.01), y: Math.max(0, 1 - effHRatio - 0.01), w: effWRatio, h: effHRatio },
       'bottom-left':  { x: 0.01,                              y: Math.max(0, 1 - effHRatio - 0.01), w: effWRatio, h: effHRatio },
       'top-right':    { x: Math.max(0, 1 - effWRatio - 0.01), y: 0.01,                              w: effWRatio, h: effHRatio },
@@ -251,7 +252,9 @@ export class WatermarkBoxSelector {
       const b = this.boxes[i];
       const delX = (b.x + b.w) * cw;
       const delY = b.y * ch;
-      if (Math.hypot(px - delX, py - delY) <= hitRadius) {
+      const boxMinDim = Math.min(b.w * cw, b.h * ch);
+      const delHitRadius = Math.min(isTouch ? 20 : 12, Math.max(10, boxMinDim * 0.42));
+      if (Math.hypot(px - delX, py - delY) <= delHitRadius) {
         if (this.selectedBox === b) this.selectedBox = null;
         this.boxes.splice(i, 1);
         this.render();
@@ -263,6 +266,8 @@ export class WatermarkBoxSelector {
     // 2. Check 4-corner resize handles on existing boxes
     for (let i = this.boxes.length - 1; i >= 0; i--) {
       const b = this.boxes[i];
+      const boxMinDim = Math.min(b.w * cw, b.h * ch);
+      const resizeHitRadius = Math.min(hitRadius, Math.max(12, boxMinDim * 0.42));
       const corners = [
         { name: 'br', x: (b.x + b.w) * cw, y: (b.y + b.h) * ch },
         { name: 'bl', x: b.x * cw,         y: (b.y + b.h) * ch },
@@ -271,7 +276,7 @@ export class WatermarkBoxSelector {
       ];
 
       for (const corner of corners) {
-        if (Math.hypot(px - corner.x, py - corner.y) <= hitRadius) {
+        if (Math.hypot(px - corner.x, py - corner.y) <= resizeHitRadius) {
           this.isResizing = true;
           this.resizingBox = b;
           this.selectedBox = b;
