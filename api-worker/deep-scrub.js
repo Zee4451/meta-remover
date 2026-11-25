@@ -13,10 +13,10 @@ import sharp from 'sharp';
 
 /**
  * Tight Gemini Corner Watermark Inpainter (headless Sharp raw RGBA buffer)
- * Targets bottom-right 93.5% -> 98.5% zone.
+ * Aligns with official Google Gemini / Imagen positioning (64px margin / 96px logo on 1K/2K tiers).
  * Uses 4-way boundary harmonic interpolation from surrounding clean pixels,
  * plus subtle micro-noise matching surrounding grain.
- * Guarantees footer text, captions, and mockup boundaries (y < 93.5%) remain 100% untouched.
+ * Guarantees footer text, captions, and mockup boundaries remain 100% untouched.
  *
  * @param {Uint8Array|Buffer} data
  * @param {number} width
@@ -30,7 +30,7 @@ export function inpaintGeminiWatermarkRaw(data, width, height) {
   const logoSize = isLarge ? 96 : 48;
   const marginR = isLarge ? 64 : 32;
   const marginB = isLarge ? 64 : 32;
-  const pad = isLarge ? 10 : 6;
+  const pad = isLarge ? 12 : 8;
 
   const x1 = Math.max(0, width - marginR - logoSize - pad);
   const x2 = Math.min(width - 1, width - marginR + pad);

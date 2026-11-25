@@ -112,6 +112,103 @@ export class WatermarkBoxSelector {
   }
 
   // Quick Corner Presets (Gemini, Veo, Pika, Runway, etc.)
+  // Attempts dynamic 4-point star watermark auto-detection; falls back to official Imagen/Gemini formula
+  autoDetectWatermarkBox() {
+    try {
+      const mw = this.media?.naturalWidth || this.media?.videoWidth;
+      const mh = this.media?.naturalHeight || this.media?.videoHeight;
+      if (!mw || !mh || mw < 120 || mh < 120) return null;
+
+      // Extract bottom-right 28% quadrant to offscreen canvas
+      const scanW = Math.max(80, Math.min(mw, Math.round(mw * 0.28)));
+      const scanH = Math.max(80, Math.min(mh, Math.round(mh * 0.28)));
+      const scanX = mw - scanW;
+      const scanY = mh - scanH;
+
+      const c = document.createElement('canvas');
+      c.width = scanW;
+      c.height = scanH;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(this.media, scanX, scanY, scanW, scanH, 0, 0, scanW, scanH);
+
+      const imgData = ctx.getImageData(0, 0, scanW, scanH);
+      const data = imgData.data;
+
+      const total = scanW * scanH;
+      const lum = new Float32Array(total);
+      for (let i = 0, p = 0; i < total; i++, p += 4) {
+        lum[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+      }
+
+      const isLarge = mw >= 768 && mh >= 768;
+      const testRadii = isLarge ? [24, 32, 40, 48] : [14, 18, 22, 26];
+      let bestScore = 0;
+      let best = null;
+
+      for (const R of testRadii) {
+        const p = 0.65;
+        const outerR = Math.round(R * 1.5);
+        const inOff = [], outOff = [];
+        for (let dy = -outerR; dy <= outerR; dy++) {
+          for (let dx = -outerR; dx <= outerR; dx++) {
+            const norm = Math.pow(Math.abs(dx) / R, p) + Math.pow(Math.abs(dy) / R, p);
+            if (norm <= 1.0) inOff.push({ dx, dy });
+            else if (norm <= 1.45 && (dx * dx + dy * dy) <= outerR * outerR) outOff.push({ dx, dy });
+          }
+        }
+        if (!inOff.length || !outOff.length) continue;
+
+        const margin = outerR + 2;
+        for (let y = margin; y < scanH - margin; y += 3) {
+          for (let x = margin; x < scanW - margin; x += 3) {
+            let inSum = 0;
+            for (let i = 0; i < inOff.length; i++) inSum += lum[(y + inOff[i].dy) * scanW + (x + inOff[i].dx)];
+            let outSum = 0;
+            for (let i = 0; i < outOff.length; i++) outSum += lum[(y + outOff[i].dy) * scanW + (x + outOff[i].dx)];
+
+            const contrast = (inSum / inOff.length) - (outSum / outOff.length);
+            if (contrast > 5.0) {
+              const tipY1 = lum[(y - R) * scanW + x];
+              const tipY2 = lum[(y + R) * scanW + x];
+              const tipX1 = lum[y * scanW + (x - R)];
+              const tipX2 = lum[y * scanW + (x + R)];
+              const avgTips = (tipY1 + tipY2 + tipX1 + tipX2) * 0.25;
+
+              const diagD = Math.round(R * 0.65);
+              const avgDiag = (
+                lum[(y - diagD) * scanW + (x - diagD)] +
+                lum[(y - diagD) * scanW + (x + diagD)] +
+                lum[(y + diagD) * scanW + (x - diagD)] +
+                lum[(y + diagD) * scanW + (x + diagD)]
+              ) * 0.25;
+
+              const tipContrast = avgTips - avgDiag;
+              const asym = Math.max(Math.abs(tipX1 - tipX2), Math.abs(tipY1 - tipY2));
+
+              if (tipContrast > 4.5 && asym < 28.0) {
+                const score = (contrast * 1.5 + tipContrast * 1.5) - asym * 0.8;
+                if (score > bestScore && score > 10.0) {
+                  bestScore = score;
+                  best = { x: scanX + x, y: scanY + y, r: R };
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (best) {
+        const pad = Math.round(best.r + 14);
+        const bx = Math.max(0, best.x - pad) / mw;
+        const by = Math.max(0, best.y - pad) / mh;
+        const bw = Math.min(1 - bx, (pad * 2) / mw);
+        const bh = Math.min(1 - by, (pad * 2) / mh);
+        return { x: +bx.toFixed(4), y: +by.toFixed(4), w: +bw.toFixed(4), h: +bh.toFixed(4) };
+      }
+    } catch (_) {}
+    return null;
+  }
+
   addCornerPreset(corner = 'bottom-right', wRatio = null, hRatio = null) {
     const mw = this.media?.naturalWidth || this.media?.videoWidth || 1024;
     const mh = this.media?.naturalHeight || this.media?.videoHeight || 1024;
@@ -124,7 +221,7 @@ export class WatermarkBoxSelector {
     const logoSize = isLarge ? 96 : 48;
     const marginR = isLarge ? 64 : 32;
     const marginB = isLarge ? 64 : 32;
-    const pad = isLarge ? 10 : 6;
+    const pad = isLarge ? 14 : 10;
 
     const geminiBoxX = Math.max(0, mw - marginR - logoSize - pad) / mw;
     const geminiBoxY = Math.max(0, mh - marginB - logoSize - pad) / mh;
@@ -134,12 +231,27 @@ export class WatermarkBoxSelector {
     const effWRatio = wRatio !== null ? wRatio : (isPortrait ? 0.22 : 0.18);
     const effHRatio = hRatio !== null ? hRatio : (isPortrait ? 0.22 : 0.18);
 
+    let defaultGeminiBox = {
+      x: +geminiBoxX.toFixed(4),
+      y: +geminiBoxY.toFixed(4),
+      w: +geminiBoxW.toFixed(4),
+      h: +geminiBoxH.toFixed(4)
+    };
+
+    if (corner === 'gemini' || corner === 'bottom-right') {
+      const autoBox = this.autoDetectWatermarkBox();
+      if (autoBox) {
+        defaultGeminiBox = autoBox;
+      }
+    }
+
     const presets = {
-      'gemini':       { x: +geminiBoxX.toFixed(4), y: +geminiBoxY.toFixed(4), w: +geminiBoxW.toFixed(4), h: +geminiBoxH.toFixed(4) },
-      'bottom-right': { x: +geminiBoxX.toFixed(4), y: +geminiBoxY.toFixed(4), w: +geminiBoxW.toFixed(4), h: +geminiBoxH.toFixed(4) },
+      'gemini':       defaultGeminiBox,
+      'bottom-right': defaultGeminiBox,
       'bottom-left':  { x: 0.01,                              y: Math.max(0, 1 - effHRatio - 0.01), w: effWRatio, h: effHRatio },
       'top-right':    { x: Math.max(0, 1 - effWRatio - 0.01), y: 0.01,                              w: effWRatio, h: effHRatio },
       'top-left':     { x: 0.01,                              y: 0.01,                              w: effWRatio, h: effHRatio },
+      'center':       { x: 0.35,                              y: 0.40,                              w: 0.30,      h: 0.20 }
     };
     const box = presets[corner] || presets['bottom-right'];
     const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'box_' + Math.random().toString(36).substring(2, 9);

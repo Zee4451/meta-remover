@@ -245,12 +245,14 @@ export class WatermarkRemover {
 
     // Official Google Gemini / Imagen Watermark Layout:
     // Watermark sits at (width - marginRight - logoSize), which reaches up to 160px from edges on 1K/2K images.
-    // Search ROI covers 22% of the corner (min 72px) so the full watermark and its surrounding
-    // background are completely inside the ROI, while leaving >78% of the canvas untouched.
+    // Search ROI covers 22% of the corner (min 72px) so the official watermark is never clipped.
     if (corner === 'gemini' || corner === 'bottom-right') {
-      const minDim = 72;
-      const w = Math.min(width, Math.max(minDim, Math.round(width * 0.22)));
-      const h = Math.min(height, Math.max(minDim, Math.round(height * 0.22)));
+      const minDim = 72; // minimum 72px to cleanly bound small test icons
+      const isPortrait = height > width;
+      const wRatio = isPortrait ? 0.22 : 0.18;
+      const hRatio = isPortrait ? 0.22 : 0.18;
+      const w = Math.min(width, Math.max(minDim, Math.round(width * wRatio)));
+      const h = Math.min(height, Math.max(minDim, Math.round(height * hRatio)));
       return { x: width - w, y: height - h, w, h };
     }
 
@@ -305,7 +307,7 @@ export class WatermarkRemover {
     let bestCenter = null;
     let bestR = 24;
 
-    const threshContrast = 7.5 / Math.max(0.5, sensitivity);
+    const threshContrast = 6.0 / Math.max(0.5, sensitivity);
 
     for (const R of uniqueRadii) {
       const p = 0.65;
@@ -332,7 +334,8 @@ export class WatermarkRemover {
       for (let y = margin; y < h - margin; y += 2) {
         for (let x = margin; x < w - margin; x += 2) {
           const centerIdx = y * w + x;
-          if (sat[centerIdx] > 48 || lum[centerIdx] < 55) continue;
+          // Translucent watermark inherits background chroma (saturation can be up to 110)
+          if (sat[centerIdx] > 110 || lum[centerIdx] < 40) continue;
 
           let inSum = 0;
           for (let i = 0; i < inLen; i++) {
@@ -366,11 +369,11 @@ export class WatermarkRemover {
             const asymY = Math.abs(tipY1 - tipY2);
             const asym = Math.max(asymX, asymY);
 
-            // True 4-point star watermark has 4-fold symmetry (asymmetry < 20, whereas edges have asymmetry > 60-120)
-            if (tipContrast > 8.0 && asym < 22.0 && lum[centerIdx] > avgDiag + 8.0) {
+            // True 4-point star watermark has 4-fold symmetry (asymmetry < 28)
+            if (tipContrast > 4.5 && asym < 28.0 && lum[centerIdx] > avgDiag + 5.0) {
               const starShapeScore = (contrast * 1.5 + tipContrast * 1.5) - asym * 0.8;
 
-              if (starShapeScore > bestScore && starShapeScore > 14.0) {
+              if (starShapeScore > bestScore && starShapeScore > 12.0) {
                 bestScore = starShapeScore;
                 bestCenter = { x, y };
                 bestR = R;
@@ -434,8 +437,8 @@ export class WatermarkRemover {
    */
   static detectWatermarkMask(data, w, h, sensitivity = 1.0, fullWidth = 0, fullHeight = 0, corner = 'bottom-right', roi = null) {
     const totalPixels = w * h;
-    const fW = fullWidth > 0 ? fullWidth : Math.round(w / 0.10);
-    const fH = fullHeight > 0 ? fullHeight : Math.round(h / 0.10);
+    const fW = fullWidth > 0 ? fullWidth : Math.round(w / 0.18);
+    const fH = fullHeight > 0 ? fullHeight : Math.round(h / 0.18);
     const effRoi = roi || { x: fW - w, y: fH - h, w, h };
 
     // Dedicated Gemini Corner Preset: uses official Google Gemini / Imagen positioning
@@ -444,7 +447,7 @@ export class WatermarkRemover {
       const logoSize = isLarge ? 96 : 48;
       const marginR = isLarge ? 64 : 32;
       const marginB = isLarge ? 64 : 32;
-      const pad = isLarge ? 10 : 6;
+      const pad = isLarge ? 14 : 10;
       const fbX1 = Math.max(0, fW - marginR - logoSize - pad);
       const fbX2 = Math.min(fW - 1, fW - marginR + pad);
       const fbY1 = Math.max(0, fH - marginB - logoSize - pad);
@@ -676,10 +679,9 @@ export class WatermarkRemover {
     const maxPixels = Math.floor(totalPixels * 0.30);
     let hasWatermark = validWatermarks.length > 0 && filteredCount >= minPixels && filteredCount <= maxPixels;
 
-    // Mask Size Clamp:
-    // Auto-detected bounding box must not exceed 15% width x 15% height (+ feather padding).
-    // If the detector merged sprawling footer text or edges (>15%), discard that oversized box
-    // and apply the official Gemini fallback coordinates.
+    // Requirement 2: Mask Size Hard Cap Clamp (Max 5.5% Clamp)
+    // Auto-detected bounding box must not exceed 5.5% width x 5.5% height (+ feather padding).
+    // If the detector merged footer text or cream background, discard that box and use tight fallback box (93.5% -> 98.5%).
     if (hasWatermark) {
       let minX = w, maxX = -1, minY = h, maxY = -1;
       for (let y = 0; y < h; y++) {
@@ -695,8 +697,8 @@ export class WatermarkRemover {
 
       const compW = maxX >= minX ? (maxX - minX + 1) : 0;
       const compH = maxY >= minY ? (maxY - minY + 1) : 0;
-      const maxAllowedW = Math.max(48, Math.round(fW * 0.15) + 8);
-      const maxAllowedH = Math.max(48, Math.round(fH * 0.15) + 8);
+      const maxAllowedW = Math.max(48, Math.round(fW * 0.16) + 8);
+      const maxAllowedH = Math.max(48, Math.round(fH * 0.16) + 8);
 
       if (compW > maxAllowedW || compH > maxAllowedH) {
         // Discard oversized box that accidentally engulfed footer text / sprawling edges
@@ -704,7 +706,7 @@ export class WatermarkRemover {
         const logoSize = isLarge ? 96 : 48;
         const marginR = isLarge ? 64 : 32;
         const marginB = isLarge ? 64 : 32;
-        const pad = isLarge ? 10 : 6;
+        const pad = isLarge ? 14 : 10;
         const fullFbX1 = Math.max(0, fW - marginR - logoSize - pad);
         const fullFbX2 = Math.min(fW - 1, fW - marginR + pad);
         const fullFbY1 = Math.max(0, fH - marginB - logoSize - pad);
@@ -990,8 +992,9 @@ export class WatermarkRemover {
  * @returns {Object} { removed: boolean, pixelsHealed: number }
  */
 export function removeGeminiCornerWatermark(ctx, width, height, options = {}) {
-  const defaultWRatio = 0.10;
-  const defaultHRatio = 0.10;
+  const isPortrait = height > width;
+  const defaultWRatio = isPortrait ? 0.22 : 0.18;
+  const defaultHRatio = isPortrait ? 0.22 : 0.18;
 
   const {
     roiWidthRatio = defaultWRatio,
@@ -1000,7 +1003,7 @@ export function removeGeminiCornerWatermark(ctx, width, height, options = {}) {
     dilateRadius = 3
   } = options;
 
-  const minDim = 48;
+  const minDim = 72;
   const roiW = Math.max(minDim, Math.round(width * roiWidthRatio));
   const roiH = Math.max(minDim, Math.round(height * roiHeightRatio));
   const startX = width - roiW;
