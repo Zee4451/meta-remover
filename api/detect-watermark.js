@@ -7,8 +7,8 @@
 
 import { GoogleGenAI } from '@google/genai';
 
-const PRIMARY_MODEL = process.env.GEMINI_WATERMARK_MODEL || 'gemini-4-hydrogen';
-const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_MODEL = process.env.GEMINI_WATERMARK_MODEL || 'gemini-3.5-flash-lite';
+const FALLBACK_MODEL = 'gemini-4-hydrogen';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -243,7 +243,7 @@ function buildDetectionPrompt(mediaType, frameCount) {
 }
 
 async function runGeminiDetection(apiKey, mediaType, frames) {
-  const client = new GoogleGenAI({ apiKey });
+  const client = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
   const prompt = buildDetectionPrompt(mediaType, frames.length);
   const input = [
     { type: 'text', text: prompt },
