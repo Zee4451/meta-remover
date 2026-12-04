@@ -1,0 +1,249 @@
+/**
+ * GhostMeta AI — Verification Suite for AI Watermark Auto-Detection (Image & Video)
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import {
+  GET as detectGET,
+  POST as detectPOST,
+  normalizeAndMergeDetections
+} from '../api/detect-watermark.js';
+
+let passed = 0;
+let failed = 0;
+
+function check(cond, label) {
+  if (cond) {
+    console.log(`  ✅ [PASS] ${label}`);
+    passed++;
+  } else {
+    console.error(`  ❌ [FAIL] ${label}`);
+    failed++;
+  }
+}
+
+function startMockedAppServer(port = 3499) {
+  const mimeTypes = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.svg': 'image/svg+xml'
+  };
+
+  let detectCalls = 0;
+  let lastPayload = null;
+
+  const server = http.createServer(async (req, res) => {
+    const parsed = new URL(req.url, `http://127.0.0.1:${port}`);
+    if (parsed.pathname === '/api/detect-watermark') {
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, aiAvailable: true, model: 'gemini-4-hydrogen' }));
+        return;
+      }
+      if (req.method === 'POST') {
+        detectCalls++;
+        const chunks = [];
+        for await (const c of req) chunks.push(c);
+        lastPayload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        // Simulate Gemini Vision detecting a top-left "Veo" watermark
+        const boxes = normalizeAndMergeDetections([
+          {
+            frameIndex: 0,
+            ymin: 20,
+            xmin: 25,
+            ymax: 110,
+            xmax: 185,
+            label: 'Veo AI Watermark',
+            confidence: 0.96
+          }
+        ], lastPayload.frames || []);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          aiAvailable: true,
+          model: 'gemini-4-hydrogen',
+          boxes
+        }));
+        return;
+      }
+    }
+
+    let reqPath = parsed.pathname === '/' ? '/index.html' : parsed.pathname;
+    const filePath = path.join(process.cwd(), reqPath);
+    fs.readFile(filePath, (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        res.end('Not Found');
+        return;
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
+      res.end(data);
+    });
+  });
+
+  return new Promise((resolve) => {
+    server.listen(port, '127.0.0.1', () => resolve({
+      server,
+      getStats: () => ({ detectCalls, lastPayload })
+    }));
+  });
+}
+
+async function main() {
+  console.log('========================================================');
+  console.log('AI WATERMARK AUTO-DETECTION — VERIFICATION SUITE');
+  console.log('========================================================\n');
+
+  // ── 1. Unit tests for api/detect-watermark.js ──
+  console.log('[1] Testing api/detect-watermark.js endpoint & normalization...');
+  const origKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  const getRes = await detectGET(new Request('http://localhost/api/detect-watermark'));
+  const getJson = await getRes.json();
+  check(getRes.status === 200 && getJson.aiAvailable === false, 'GET /api/detect-watermark reports aiAvailable=false when key unset');
+
+  const postNoKey = await detectPOST(new Request('http://localhost/api/detect-watermark', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: 'AAAA' })
+  }));
+  const postNoKeyJson = await postNoKey.json();
+  check(postNoKey.status === 200 && postNoKeyJson.aiAvailable === false, 'POST /api/detect-watermark degrades cleanly when key unset');
+
+  // Single image normalization
+  const singleBoxes = normalizeAndMergeDetections([
+    { frameIndex: 0, ymin: 850, xmin: 820, ymax: 940, xmax: 940, label: 'Gemini sparkle', confidence: 0.94 },
+    { frameIndex: 0, ymin: 100, xmin: 100, ymax: 200, xmax: 200, label: 'Low conf noise', confidence: 0.25 },
+    { frameIndex: 0, ymin: 0, xmin: 0, ymax: 900, xmax: 900, label: 'Oversized', confidence: 0.90 }
+  ], [{ timestamp: 0 }]);
+  check(singleBoxes.length === 1, `Filters low-confidence and oversized boxes (kept ${singleBoxes.length})`);
+  check(
+    singleBoxes[0].x < 0.82 && singleBoxes[0].y < 0.85 && singleBoxes[0].w > 0.12 && singleBoxes[0].label === 'Gemini sparkle',
+    `Converts 0..1000 coords to padded 0..1 box (${JSON.stringify(singleBoxes[0])})`
+  );
+
+  // Video multi-frame static watermark merging
+  const staticVideoBoxes = normalizeAndMergeDetections([
+    { frameIndex: 0, ymin: 40, xmin: 30, ymax: 110, xmax: 180, label: 'Sora', confidence: 0.92 },
+    { frameIndex: 1, ymin: 42, xmin: 32, ymax: 112, xmax: 182, label: 'Sora', confidence: 0.95 },
+    { frameIndex: 2, ymin: 39, xmin: 29, ymax: 109, xmax: 179, label: 'Sora', confidence: 0.93 }
+  ], [{ timestamp: 0.5 }, { timestamp: 2.0 }, { timestamp: 3.5 }]);
+  check(staticVideoBoxes.length === 1, 'Merges consistent watermark across 3 video frames into 1 box');
+  check(staticVideoBoxes[0].startTime === 0 && staticVideoBoxes[0].endTime === Infinity, 'Static video watermark spans full duration (0..Infinity)');
+
+  // Video multi-frame moving watermark time-windowing
+  const movingVideoBoxes = normalizeAndMergeDetections([
+    { frameIndex: 0, ymin: 40, xmin: 30, ymax: 110, xmax: 180, label: 'TikTok', confidence: 0.9 },
+    { frameIndex: 1, ymin: 820, xmin: 760, ymax: 910, xmax: 950, label: 'TikTok', confidence: 0.91 }
+  ], [{ timestamp: 0.5 }, { timestamp: 2.5 }]);
+  check(movingVideoBoxes.length === 2, 'Moving video watermark emits 2 distinct time-windowed boxes');
+  check(movingVideoBoxes[0].endTime === 1.5 && movingVideoBoxes[1].startTime === 1.5, 'Moving boxes partition around midpoint timestamp (1.5s)');
+
+  if (origKey !== undefined) process.env.GEMINI_API_KEY = origKey;
+
+  // ── 2. Browser Integration Test with Mocked Gemini Vision Endpoint ──
+  console.log('\n[2] Testing browser UI automatic AI detection (image & video)...');
+  const { server, getStats } = await startMockedAppServer(3499);
+  let browser;
+  try {
+    try {
+      browser = await chromium.launch({ channel: 'chrome', headless: true });
+    } catch {
+      browser = await chromium.launch({ headless: true });
+    }
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+
+    await page.addInitScript(() => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister()));
+      }
+    });
+
+    await page.goto('http://127.0.0.1:3499', { waitUntil: 'networkidle' });
+
+    // Load Gemini sample image (background AI detection runs automatically)
+    await page.click('#sampleDalleBtn');
+    await page.waitForSelector('.badge-roi-ai', { timeout: 8000 });
+
+    const statsAfterImg = getStats();
+    check(statsAfterImg.detectCalls >= 1, `Uploading image automatically invoked POST /api/detect-watermark (calls=${statsAfterImg.detectCalls})`);
+    check(statsAfterImg.lastPayload?.mediaType === 'image', 'Sent mediaType="image" with scaled JPEG frame');
+
+    const aiBadgeText = await page.textContent('.badge-roi-ai');
+    check(aiBadgeText && aiBadgeText.includes('AI Watermark (1)'), `File card displays AI detection badge ("${aiBadgeText.trim()}")`);
+
+    // Open ROI modal and verify the AI-detected top-left Veo box is automatically selected
+    await page.click('.btn-roi-item');
+    await page.waitForSelector('#roiModal.open');
+    await page.waitForTimeout(250);
+
+    const modalBoxes = await page.evaluate(() => window.ghostMetaApp.boxSelector.getBoxes());
+    check(modalBoxes.length === 1 && modalBoxes[0].label === 'Veo AI Watermark', `ROI modal automatically selected AI box: "${modalBoxes[0]?.label}"`);
+    check(modalBoxes[0].x < 0.05 && modalBoxes[0].y < 0.05, `AI box positioned at top-left where AI detected it (${modalBoxes[0].x}, ${modalBoxes[0].y})`);
+
+    // Click AI Auto-Detect button explicitly inside modal
+    await page.click('#roiAiDetectBtn');
+    await page.waitForTimeout(300);
+    const aiStatusText = await page.textContent('#roiAiStatus');
+    check(aiStatusText && aiStatusText.includes('Gemini AI'), `Manual "✨ AI Auto-Detect" button updated status ("${aiStatusText.trim()}")`);
+
+    await page.click('#roiApplyBtn');
+    await page.waitForTimeout(150);
+
+    // Clean the image and confirm user-box-inpaint / AI box healed pixels cleanly
+    await page.click('button[id^="cleanBtn-"]');
+    await page.waitForSelector('.badge-threat-clean', { timeout: 10000 });
+    const cleanedStatus = await page.evaluate(() => {
+      const item = window.ghostMetaApp.queue[0];
+      return {
+        method: item.result?.cleaningMethod,
+        pixels: item.result?.watermarkMetrics?.pixelsInpainted || 0
+      };
+    });
+    check(cleanedStatus.pixels > 0, `Image cleaned using AI-selected box (${cleanedStatus.pixels} pixels inpainted, method=${cleanedStatus.method})`);
+
+    // Also test real video upload & multi-frame AI detection if sample video exists
+    const sampleVidPath = path.resolve('scratch/input-flow-sample.mp4');
+    if (fs.existsSync(sampleVidPath)) {
+      await page.click('#clearQueueBtn');
+      await page.waitForTimeout(150);
+      const callsBeforeVid = getStats().detectCalls;
+      await page.locator('#fileInput').setInputFiles(sampleVidPath);
+      await page.waitForSelector('.badge-roi-ai', { timeout: 12000 });
+      const statsAfterVid = getStats();
+      check(statsAfterVid.detectCalls > callsBeforeVid, 'Uploading video automatically invoked POST /api/detect-watermark');
+      check(statsAfterVid.lastPayload?.mediaType === 'video', 'Sent mediaType="video" to /api/detect-watermark');
+      check((statsAfterVid.lastPayload?.frames?.length || 0) >= 2, `Extracted multiple video keyframes (${statsAfterVid.lastPayload?.frames?.length}) for AI detection`);
+    }
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+  }
+
+  console.log('\n========================================================');
+  if (failed === 0) {
+    console.log(`🎉 ALL ${passed}/${passed} AI WATERMARK DETECTION CHECKS PASSED!`);
+  } else {
+    console.error(`❌ ${failed} CHECKS FAILED (${passed} passed)`);
+  }
+  console.log('========================================================\n');
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error('Fatal error:', err);
+  process.exit(1);
+});

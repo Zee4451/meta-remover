@@ -9,9 +9,50 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
+// Load optional .env / .env.local for local API key testing (GEMINI_API_KEY, GHOSTMETA_API_KEY)
+for (const envFile of ['.env', '.env.local']) {
+  try {
+    if (fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') {
+      process.loadEnvFile(envFile);
+    }
+  } catch { /* ignore */ }
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = 3000;
+
+async function handleVercelEndpoint(req, res, modulePath) {
+  const mod = await import(modulePath);
+  const handler = mod[req.method];
+  if (typeof handler !== 'function') {
+    res.writeHead(405, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: `Method ${req.method} Not Allowed` }));
+    return;
+  }
+
+  const chunks = [];
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    for await (const chunk of req) chunks.push(chunk);
+  }
+  const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+  const fullUrl = `http://${req.headers.host || `localhost:${PORT}`}${req.url}`;
+
+  const webReq = new Request(fullUrl, {
+    method: req.method,
+    headers: req.headers,
+    body
+  });
+
+  const webRes = await handler(webReq);
+  const outHeaders = {};
+  webRes.headers.forEach((value, key) => {
+    outHeaders[key] = value;
+  });
+  res.writeHead(webRes.status, outHeaders);
+  const outBuf = Buffer.from(await webRes.arrayBuffer());
+  res.end(outBuf);
+}
 
 // In-memory temporary download cache (stores cleaned bytes on localhost for 5 minutes)
 const downloadCache = new Map();
@@ -40,10 +81,39 @@ const MIME_TYPES = {
   '.webmanifest': 'application/manifest+json; charset=utf-8'
 };
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
   const pathname = parsedUrl.pathname;
   console.log(`${new Date().toLocaleTimeString()} [${req.method}] ${pathname}`);
+
+  // 0. Vercel-Compatible Serverless API Routes
+  if (pathname === '/api/detect-watermark') {
+    try {
+      await handleVercelEndpoint(req, res, './api/detect-watermark.js');
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+  if (pathname === '/api/health') {
+    try {
+      await handleVercelEndpoint(req, res, './api/health.js');
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+  if (pathname === '/api/scrub') {
+    try {
+      await handleVercelEndpoint(req, res, './api/scrub.js');
+    } catch (err) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
 
   // 1. API: Store Cleaned Download Temporarily
   if (req.method === 'POST' && pathname === '/api/store-download') {

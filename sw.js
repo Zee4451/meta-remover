@@ -23,6 +23,8 @@ const ASSETS_TO_CACHE = [
   '/js/cleaners/mp4-cleaner.js',
   '/js/cleaners/canvas-cleaner.js',
   '/js/cleaners/watermark-remover.js',
+  '/js/cleaners/watermark-box-selector.js',
+  '/js/cleaners/ai-watermark-detector.js',
   '/js/cleaners/video-watermark-cleaner.js',
   '/js/cleaners/camera-spoofer.js',
   '/js/detectors/ai-detector.js',

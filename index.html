@@ -448,6 +448,7 @@
           <div class="roi-toolbar">
             <div class="roi-presets-bar">
               <span class="roi-bar-lbl">Presets:</span>
+              <button type="button" class="btn-preset-pill btn-ai-detect" id="roiAiDetectBtn" title="Run AI Vision to auto-detect watermarks in any corner or video frame">✨ AI Auto-Detect</button>
               <button type="button" class="btn-preset-pill active" id="roiPresetBr">📍 Bottom-Right (Gemini)</button>
               <button type="button" class="btn-preset-pill" id="roiPresetBl">Bottom-Left</button>
               <button type="button" class="btn-preset-pill" id="roiPresetTr">Top-Right</button>
@@ -488,6 +489,7 @@
           <div class="roi-footer-bar">
             <div class="roi-status-info">
               <span id="roiBoxCountText">0 box(es) selected</span>
+              <span class="roi-ai-status" id="roiAiStatus" style="display: none;"></span>
               <span class="roi-preservation-hint">• Remaining 99% untouched</span>
             </div>
             <div class="roi-actions">

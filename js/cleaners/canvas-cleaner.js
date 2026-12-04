@@ -20,7 +20,8 @@ export class CanvasCleaner {
       antiSynthID = true,
       removeWatermark = false,
       corner = 'bottom-right',
-      customROI = null
+      customROI = null,
+      customBoxes = null
     } = options;
 
     return new Promise((resolve, reject) => {
@@ -65,6 +66,7 @@ export class CanvasCleaner {
             watermarkMetrics = WatermarkRemover.removeCornerWatermark(ctx, width, height, {
               corner,
               customROI,
+              customBoxes,
               noiseMatching: true,
               sensitivity: options.watermarkSensitivity || 1.0
             });

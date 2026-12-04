@@ -7,7 +7,8 @@
 import { CleanerHub } from './cleaners/cleaner-hub.js?v=13';
 import { SampleGenerator } from './utils/samples.js?v=13';
 import { AIDetector } from './detectors/ai-detector.js?v=13';
-import { WatermarkBoxSelector } from './cleaners/watermark-box-selector.js?v=14';
+import { WatermarkBoxSelector } from './cleaners/watermark-box-selector.js?v=15';
+import { AIWatermarkDetector } from './cleaners/ai-watermark-detector.js';
 
 class App {
   constructor() {
@@ -94,6 +95,8 @@ class App {
     this.roiTimeline = document.getElementById('roiTimeline');
     this.roiTimeDisplay = document.getElementById('roiTimeDisplay');
     this.roiBoxCountText = document.getElementById('roiBoxCountText');
+    this.roiAiDetectBtn = document.getElementById('roiAiDetectBtn');
+    this.roiAiStatus = document.getElementById('roiAiStatus');
     this.roiPresetBr = document.getElementById('roiPresetBr');
     this.roiPresetBl = document.getElementById('roiPresetBl');
     this.roiPresetTr = document.getElementById('roiPresetTr');
@@ -109,6 +112,7 @@ class App {
     this.boxSelector = null;
     this.activeRoiItem = null;
     this.activeRoiUrl = null;
+    this._modalUserEdited = false;
 
     // Toast Container
     this.toastContainer = document.getElementById('toastContainer');
@@ -302,9 +306,22 @@ class App {
     if (this.roiApplyBtn) {
       this.roiApplyBtn.addEventListener('click', () => this.applyRoiModal());
     }
+    if (this.roiAiDetectBtn) {
+      this.roiAiDetectBtn.addEventListener('click', () => {
+        if (this.activeRoiItem) {
+          this.runModalAiDetect(this.activeRoiItem, { autoTriggered: false });
+        }
+      });
+    }
+    if (this.roiOverlayCanvas) {
+      const markEdited = () => { this._modalUserEdited = true; };
+      this.roiOverlayCanvas.addEventListener('mousedown', markEdited);
+      this.roiOverlayCanvas.addEventListener('touchstart', markEdited, { passive: true });
+    }
 
     if (this.roiPresetBr) {
       this.roiPresetBr.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) {
           this.boxSelector.clearBoxes();
           this.boxSelector.addCornerPreset('bottom-right');
@@ -314,6 +331,7 @@ class App {
     }
     if (this.roiPresetBl) {
       this.roiPresetBl.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) {
           this.boxSelector.clearBoxes();
           this.boxSelector.addCornerPreset('bottom-left');
@@ -323,6 +341,7 @@ class App {
     }
     if (this.roiPresetTr) {
       this.roiPresetTr.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) {
           this.boxSelector.clearBoxes();
           this.boxSelector.addCornerPreset('top-right');
@@ -332,6 +351,7 @@ class App {
     }
     if (this.roiPresetTl) {
       this.roiPresetTl.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) {
           this.boxSelector.clearBoxes();
           this.boxSelector.addCornerPreset('top-left');
@@ -341,6 +361,7 @@ class App {
     }
     if (this.roiPresetCenter) {
       this.roiPresetCenter.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) {
           this.boxSelector.addCustomBox(0.38, 0.38, 0.24, 0.24);
           this.updateRoiBoxCount(this.boxSelector.getBoxes());
@@ -349,6 +370,7 @@ class App {
     }
     if (this.roiClearBoxes) {
       this.roiClearBoxes.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) {
           this.boxSelector.clearBoxes();
           this.updateRoiBoxCount([]);
@@ -359,31 +381,37 @@ class App {
     // Fine-tune nudge & scale buttons for mobile & precise positioning
     if (this.roiNudgeUp) {
       this.roiNudgeUp.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) this.boxSelector.nudge('up');
       });
     }
     if (this.roiNudgeDown) {
       this.roiNudgeDown.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) this.boxSelector.nudge('down');
       });
     }
     if (this.roiNudgeLeft) {
       this.roiNudgeLeft.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) this.boxSelector.nudge('left');
       });
     }
     if (this.roiNudgeRight) {
       this.roiNudgeRight.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) this.boxSelector.nudge('right');
       });
     }
     if (this.roiNudgeGrow) {
       this.roiNudgeGrow.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) this.boxSelector.scale(true);
       });
     }
     if (this.roiNudgeShrink) {
       this.roiNudgeShrink.addEventListener('click', () => {
+        this._modalUserEdited = true;
         if (this.boxSelector) this.boxSelector.scale(false);
       });
     }
@@ -692,6 +720,8 @@ class App {
   openRoiModal(item) {
     if (!this.roiModal) return;
     this.activeRoiItem = item;
+    this._modalUserEdited = false;
+    this.updateRoiAiStatus('', 'hidden');
     const isVideo = item.file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(item.file.name);
 
     if (this.activeRoiUrl) {
@@ -699,6 +729,27 @@ class App {
       this.activeRoiUrl = null;
     }
     this.activeRoiUrl = URL.createObjectURL(item.file);
+
+    const onMediaReady = (mediaEl) => {
+      if (this.boxSelector) this.boxSelector.destroy();
+      this.boxSelector = new WatermarkBoxSelector(mediaEl, this.roiOverlayCanvas, {
+        onChange: (boxes) => this.updateRoiBoxCount(boxes)
+      });
+
+      if (item.customBoxes && item.customBoxes.length > 0) {
+        this.boxSelector.setBoxes(item.customBoxes);
+        if (item.aiDetectionSource === 'gemini-ai') {
+          this.updateRoiAiStatus(`✨ AI detected ${item.customBoxes.length} watermark(s)`, 'detected');
+        } else if (item.aiDetectionSource === 'local-cv') {
+          this.updateRoiAiStatus(`🔍 Auto-detected ${item.customBoxes.length} box(es)`, 'detected');
+        }
+      } else {
+        // Immediate default corner preset so UI/touch controls are ready at frame 0
+        this.boxSelector.addCornerPreset('bottom-right');
+        this.runModalAiDetect(item, { autoTriggered: true });
+      }
+      this.updateRoiBoxCount(this.boxSelector.getBoxes());
+    };
 
     if (isVideo) {
       if (this.roiPreviewImg) this.roiPreviewImg.style.display = 'none';
@@ -710,17 +761,7 @@ class App {
 
       if (this.roiPreviewVideo) {
         this.roiPreviewVideo.onloadedmetadata = () => {
-          if (this.boxSelector) this.boxSelector.destroy();
-          this.boxSelector = new WatermarkBoxSelector(this.roiPreviewVideo, this.roiOverlayCanvas, {
-            onChange: (boxes) => this.updateRoiBoxCount(boxes)
-          });
-          if (item.customBoxes && item.customBoxes.length > 0) {
-            this.boxSelector.setBoxes(item.customBoxes);
-          } else {
-            // Default to Gemini / AI bottom-right corner box
-            this.boxSelector.addCornerPreset('bottom-right');
-          }
-          this.updateRoiBoxCount(this.boxSelector.getBoxes());
+          onMediaReady(this.roiPreviewVideo);
           this.setupRoiScrubber(this.roiPreviewVideo);
         };
       }
@@ -735,16 +776,7 @@ class App {
         this.roiPreviewImg.src = this.activeRoiUrl;
 
         this.roiPreviewImg.onload = () => {
-          if (this.boxSelector) this.boxSelector.destroy();
-          this.boxSelector = new WatermarkBoxSelector(this.roiPreviewImg, this.roiOverlayCanvas, {
-            onChange: (boxes) => this.updateRoiBoxCount(boxes)
-          });
-          if (item.customBoxes && item.customBoxes.length > 0) {
-            this.boxSelector.setBoxes(item.customBoxes);
-          } else {
-            this.boxSelector.addCornerPreset('bottom-right');
-          }
-          this.updateRoiBoxCount(this.boxSelector.getBoxes());
+          onMediaReady(this.roiPreviewImg);
         };
       }
     }
@@ -756,6 +788,75 @@ class App {
     setTimeout(() => {
       if (this.boxSelector) this.boxSelector.syncCanvasSize();
     }, 150);
+  }
+
+  updateRoiAiStatus(text, state = 'scanning') {
+    if (!this.roiAiStatus) return;
+    if (!text || state === 'hidden') {
+      this.roiAiStatus.style.display = 'none';
+      this.roiAiStatus.textContent = '';
+      this.roiAiStatus.className = 'roi-ai-status';
+      return;
+    }
+    this.roiAiStatus.style.display = 'inline-flex';
+    this.roiAiStatus.textContent = text;
+    this.roiAiStatus.className = `roi-ai-status ${state}`;
+  }
+
+  async runModalAiDetect(item, { autoTriggered = false } = {}) {
+    if (!this.boxSelector || !item) return;
+    if (this.roiAiDetectBtn) this.roiAiDetectBtn.disabled = true;
+    this.updateRoiAiStatus('🤖 AI scanning watermark...', 'scanning');
+
+    try {
+      let result;
+      if (autoTriggered && item.aiDetectionPromise) {
+        await item.aiDetectionPromise;
+        result = {
+          source: item.aiDetectionSource || 'none',
+          boxes: item.customBoxes || []
+        };
+      } else {
+        result = await AIWatermarkDetector.detectFromMediaElement(this.boxSelector.media);
+        item.aiWatermarkChecked = true;
+        item.aiDetectionSource = result.source;
+      }
+
+      // Guard against modal closing or user manually editing while AI was scanning
+      if (!this.boxSelector || this.activeRoiItem !== item) return;
+      if (autoTriggered && this._modalUserEdited) return;
+
+      const boxes = result.boxes || [];
+      if (boxes.length > 0) {
+        this.boxSelector.setBoxes(boxes);
+        this.updateRoiBoxCount(this.boxSelector.getBoxes());
+        const labels = boxes.map(b => b.label).filter(Boolean).slice(0, 2).join(', ');
+        const tag = result.source === 'gemini-ai' ? '✨ Gemini AI' : '🔍 Auto-CV';
+        this.updateRoiAiStatus(`${tag}: ${boxes.length} found${labels ? ` (${labels})` : ''}`, 'detected');
+        if (!autoTriggered) {
+          this.showToast(`AI selected ${boxes.length} watermark region${boxes.length === 1 ? '' : 's'}!`, 'success');
+        }
+      } else if (result.source === 'gemini-ai') {
+        this.boxSelector.clearBoxes();
+        this.updateRoiBoxCount([]);
+        this.updateRoiAiStatus('✓ AI found no visible watermark', 'empty');
+        if (!autoTriggered) {
+          this.showToast('AI confirmed no visible watermark in this media.', 'info');
+        }
+      } else {
+        this.updateRoiAiStatus('🔍 Local CV ready (draw/adjust box if needed)', 'empty');
+        if (!autoTriggered) {
+          this.showToast('No automatic corner watermark matched — adjust box manually.', 'info');
+        }
+      }
+    } catch (err) {
+      this.updateRoiAiStatus('⚠️ Scan unavailable — adjust box manually', 'empty');
+      if (!autoTriggered) {
+        this.showToast('AI watermark scan failed; adjust box manually.', 'warning');
+      }
+    } finally {
+      if (this.roiAiDetectBtn) this.roiAiDetectBtn.disabled = false;
+    }
   }
 
   setupRoiScrubber(video) {
@@ -825,28 +926,60 @@ class App {
     }
     const boxes = this.boxSelector.getBoxes();
     this.activeRoiItem.customBoxes = boxes;
+    this.activeRoiItem.userEditedBoxes = true;
 
-    const card = document.getElementById(`card-${this.activeRoiItem.id}`);
-    if (card) {
-      let badge = card.querySelector(`#roiBadge-${this.activeRoiItem.id}`);
-      const tagsContainer = card.querySelector('.threat-tags-row');
-      if (boxes.length > 0) {
-        if (!badge && tagsContainer) {
-          badge = document.createElement('span');
-          badge.className = 'badge-roi-custom';
-          badge.id = `roiBadge-${this.activeRoiItem.id}`;
-          tagsContainer.appendChild(badge);
-        }
-        if (badge) {
-          badge.textContent = `🎯 Custom Box (${boxes.length})`;
-        }
-      } else if (badge) {
-        badge.remove();
-      }
-    }
+    this.renderItemRoiBadge(this.activeRoiItem, boxes, false);
 
     this.showToast(`Watermark box applied (${boxes.length} region${boxes.length === 1 ? '' : 's'})!`, 'success');
     this.closeRoiModal();
+  }
+
+  renderItemRoiBadge(item, boxes = [], isAi = false) {
+    const card = document.getElementById(`card-${item.id}`);
+    if (!card) return;
+    let badge = card.querySelector(`#roiBadge-${item.id}`);
+    const tagsContainer = card.querySelector('.threat-tags-row');
+    if (boxes && boxes.length > 0) {
+      if (!badge && tagsContainer) {
+        badge = document.createElement('span');
+        badge.id = `roiBadge-${item.id}`;
+        tagsContainer.appendChild(badge);
+      }
+      if (badge) {
+        badge.className = isAi ? 'badge-roi-ai' : 'badge-roi-custom';
+        badge.textContent = isAi
+          ? `✨ AI Watermark (${boxes.length})`
+          : `🎯 Custom Box (${boxes.length})`;
+      }
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+
+  scheduleAutoWatermarkDetect(item) {
+    if (item.aiDetectionPromise || item.userEditedBoxes) return;
+    item.aiDetectionPromise = this.autoDetectItemWatermarks(item);
+  }
+
+  async autoDetectItemWatermarks(item) {
+    try {
+      const res = await AIWatermarkDetector.detectForFile(item.file);
+      item.aiWatermarkChecked = true;
+      item.aiDetectionSource = res.source;
+
+      if (item.userEditedBoxes) return;
+
+      if (res.boxes && res.boxes.length > 0) {
+        item.customBoxes = res.boxes;
+        this.renderItemRoiBadge(item, res.boxes, res.source === 'gemini-ai');
+      } else if (res.source === 'gemini-ai') {
+        item.customBoxes = [];
+      }
+    } catch (err) {
+      console.warn('Auto watermark detection skipped:', err);
+      item.aiWatermarkChecked = true;
+      item.aiDetectionSource = 'none';
+    }
   }
 
   /**
@@ -897,6 +1030,11 @@ class App {
       if (tagsContainer.children.length === 0) {
         tagsContainer.innerHTML = `<span class="tag-badge">Standard Binary</span>`;
       }
+
+      // Automatically run AI watermark detection in background when watermark removal is active
+      if (this.toggleWatermark?.checked && (this.cornerPresetSelect?.value || 'bottom-right') === 'bottom-right') {
+        this.scheduleAutoWatermarkDetect(item);
+      }
     } catch (e) {
       console.warn('Pre-inspection error:', e);
     }
@@ -936,15 +1074,35 @@ class App {
     }
 
     try {
+      let removeWatermarkEnabled = this.toggleWatermark ? this.toggleWatermark.checked : true;
+      const cornerSetting = this.cornerPresetSelect ? this.cornerPresetSelect.value : 'bottom-right';
+
+      // Ensure AI watermark detection finishes before scrubbing when in auto mode
+      if (removeWatermarkEnabled && cornerSetting === 'bottom-right' && !item.userEditedBoxes) {
+        if (badge) {
+          badge.innerHTML = `<span class="spinner-inline"></span> AI Detecting Watermark...`;
+        }
+        if (item.aiDetectionPromise) {
+          await item.aiDetectionPromise;
+        } else if (!item.aiWatermarkChecked) {
+          await this.autoDetectItemWatermarks(item);
+        }
+
+        // If Gemini Vision explicitly confirmed no visible watermark exists, avoid false-positive corner smudging
+        if (item.aiDetectionSource === 'gemini-ai' && (!item.customBoxes || item.customBoxes.length === 0)) {
+          removeWatermarkEnabled = false;
+        }
+      }
+
       const options = {
         scrubMode: this.currentMode,
         antiSynthID: this.toggleSynthID.checked,
         stripC2PA: this.toggleC2PA.checked,
         stripPrompts: this.togglePrompts.checked,
         stripGPS: this.toggleGPS.checked,
-        removeWatermark: this.toggleWatermark ? this.toggleWatermark.checked : true,
-        corner: this.cornerPresetSelect ? this.cornerPresetSelect.value : 'bottom-right',
-        customBoxes: item.customBoxes || null,
+        removeWatermark: removeWatermarkEnabled,
+        corner: cornerSetting,
+        customBoxes: (item.customBoxes && item.customBoxes.length > 0) ? item.customBoxes : null,
         onProgress: (percent, msg) => {
           if (this.progressBar) this.progressBar.value = percent;
           if (this.progressPercent) this.progressPercent.textContent = `${percent}%`;

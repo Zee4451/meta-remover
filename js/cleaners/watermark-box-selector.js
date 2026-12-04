@@ -4,6 +4,8 @@
  * All coordinates are normalized (0.0 to 1.0) for resolution-independent 4K sub-pixel mapping.
  */
 
+import { AIWatermarkDetector } from './ai-watermark-detector.js';
+
 export class WatermarkBoxSelector {
   constructor(mediaElement, overlayCanvas, options = {}) {
     this.media = mediaElement;     // <img> or <video> element
@@ -87,12 +89,32 @@ export class WatermarkBoxSelector {
       y: Math.max(0, Math.min(1, b.y)),
       w: Math.max(0.01, Math.min(1 - b.x, b.w)),
       h: Math.max(0.01, Math.min(1 - b.y, b.h)),
+      label: b.label || null,
+      confidence: b.confidence ?? null,
+      aiDetected: Boolean(b.aiDetected),
       startTime: b.startTime ?? 0,
       endTime: b.endTime ?? Infinity,
       trackTemplate: b.trackTemplate || null
     }));
     this.selectedBox = this.boxes.length > 0 ? this.boxes[this.boxes.length - 1] : null;
     this.render();
+    if (this.options.onChange) this.options.onChange(this.getBoxes());
+  }
+
+  /**
+   * Run AI Vision watermark auto-detection (with upgraded multi-corner & video temporal CV fallback)
+   * on the active media element and automatically select the detected watermark boxes.
+   * @param {Object} [options]
+   * @returns {Promise<{ source: string, model?: string|null, boxes: Array<Object> }>}
+   */
+  async autoDetectWithAI(options = {}) {
+    const result = await AIWatermarkDetector.detectFromMediaElement(this.media, options);
+    if (result.boxes && result.boxes.length > 0) {
+      this.setBoxes(result.boxes);
+    } else if (result.source === 'gemini-ai') {
+      this.clearBoxes();
+    }
+    return result;
   }
 
   getBoxes() {
@@ -205,7 +227,7 @@ export class WatermarkBoxSelector {
         const bh = Math.min(1 - by, (pad * 2) / mh);
         return { x: +bx.toFixed(4), y: +by.toFixed(4), w: +bw.toFixed(4), h: +bh.toFixed(4) };
       }
-    } catch (_) {}
+    } catch (_) { }
     return null;
   }
 
@@ -246,16 +268,16 @@ export class WatermarkBoxSelector {
     }
 
     const presets = {
-      'gemini':       defaultGeminiBox,
+      'gemini': defaultGeminiBox,
       'bottom-right': defaultGeminiBox,
-      'bottom-left':  { x: 0.01,                              y: Math.max(0, 1 - effHRatio - 0.01), w: effWRatio, h: effHRatio },
-      'top-right':    { x: Math.max(0, 1 - effWRatio - 0.01), y: 0.01,                              w: effWRatio, h: effHRatio },
-      'top-left':     { x: 0.01,                              y: 0.01,                              w: effWRatio, h: effHRatio },
-      'center':       { x: 0.35,                              y: 0.40,                              w: 0.30,      h: 0.20 }
+      'bottom-left': { x: 0.01, y: Math.max(0, 1 - effHRatio - 0.01), w: effWRatio, h: effHRatio },
+      'top-right': { x: Math.max(0, 1 - effWRatio - 0.01), y: 0.01, w: effWRatio, h: effHRatio },
+      'top-left': { x: 0.01, y: 0.01, w: effWRatio, h: effHRatio },
+      'center': { x: 0.35, y: 0.40, w: 0.30, h: 0.20 }
     };
     const box = presets[corner] || presets['bottom-right'];
     const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'box_' + Math.random().toString(36).substring(2, 9);
-    
+
     const newBox = {
       id,
       ...box,
@@ -374,14 +396,16 @@ export class WatermarkBoxSelector {
     const py = pt.y * ch;
 
     const isTouch = (e.touches && e.touches.length > 0) || ('ontouchstart' in window);
-    const hitRadius = isTouch ? 28 : 14;
+    const maxHit = isTouch ? 24 : 14;
 
     // 1. Check if user clicked the '×' delete badge on an existing box (reverse order for top-most)
     for (let i = this.boxes.length - 1; i >= 0; i--) {
       const b = this.boxes[i];
       const delX = (b.x + b.w) * cw;
       const delY = b.y * ch;
-      if (Math.hypot(px - delX, py - delY) <= hitRadius) {
+      const minSide = Math.min(b.w * cw, b.h * ch);
+      const delRadius = Math.min(maxHit, Math.max(11, minSide * 0.35));
+      if (Math.hypot(px - delX, py - delY) <= delRadius) {
         if (this.selectedBox === b) this.selectedBox = null;
         this.boxes.splice(i, 1);
         this.render();
@@ -393,15 +417,17 @@ export class WatermarkBoxSelector {
     // 2. Check 4-corner resize handles on existing boxes
     for (let i = this.boxes.length - 1; i >= 0; i--) {
       const b = this.boxes[i];
+      const minSide = Math.min(b.w * cw, b.h * ch);
+      const cornerRadius = Math.min(maxHit, Math.max(10, minSide * 0.35));
       const corners = [
         { name: 'br', x: (b.x + b.w) * cw, y: (b.y + b.h) * ch },
-        { name: 'bl', x: b.x * cw,         y: (b.y + b.h) * ch },
+        { name: 'bl', x: b.x * cw, y: (b.y + b.h) * ch },
         { name: 'tr', x: (b.x + b.w) * cw, y: b.y * ch },
-        { name: 'tl', x: b.x * cw,         y: b.y * ch }
+        { name: 'tl', x: b.x * cw, y: b.y * ch }
       ];
 
       for (const corner of corners) {
-        if (Math.hypot(px - corner.x, py - corner.y) <= hitRadius) {
+        if (Math.hypot(px - corner.x, py - corner.y) <= cornerRadius) {
           this.isResizing = true;
           this.resizingBox = b;
           this.selectedBox = b;
@@ -613,14 +639,17 @@ export class WatermarkBoxSelector {
 
       // Label tag + Delete button + Resize handles (for saved boxes)
       if (b.id) {
-        const tagText = b.trackTemplate ? `🎯 Track #${idx + 1}` : `ROI #${idx + 1}`;
-        const tagWidth = b.trackTemplate ? 84 : 70;
+        const tagText = b.trackTemplate
+          ? `🎯 Track #${idx + 1}`
+          : (b.label ? `${b.aiDetected ? '✨' : '🔍'} ${b.label}` : `ROI #${idx + 1}`);
+        this.ctx.font = 'bold 11px sans-serif';
+        const measuredW = Math.ceil(this.ctx.measureText(tagText).width) + 14;
+        const tagWidth = Math.max(70, Math.min(200, measuredW));
 
         // Label pill at top-left
         this.ctx.fillStyle = isSelected ? '#34d399' : '#10b981';
         this.ctx.fillRect(rx, Math.max(0, ry - 20), tagWidth, 20);
         this.ctx.fillStyle = '#0f172a';
-        this.ctx.font = 'bold 11px sans-serif';
         this.ctx.fillText(tagText, rx + 6, Math.max(14, ry - 6));
 
         // Delete '×' button circle at top-right corner of the box
@@ -783,7 +812,7 @@ function inpaintMaskedRegion(data, mask, w, h) {
       if (wSum > 0) {
         const idx = (y * w + x) * 4;
         const grain = (Math.random() - 0.5) * 2.2;
-        data[idx]     = Math.min(255, Math.max(0, Math.round(r / wSum + grain)));
+        data[idx] = Math.min(255, Math.max(0, Math.round(r / wSum + grain)));
         data[idx + 1] = Math.min(255, Math.max(0, Math.round(g / wSum + grain)));
         data[idx + 2] = Math.min(255, Math.max(0, Math.round(b / wSum + grain)));
       }
