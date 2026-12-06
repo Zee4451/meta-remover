@@ -293,10 +293,12 @@ export async function POST(request) {
 
     const wmNormalized = watermarkRaw.trim().toLowerCase();
     let watermark = null;
-    if (wmNormalized === 'gemini' || wmNormalized === 'sparkle' || wmNormalized === 'true' || wmNormalized === '1') {
+    if (wmNormalized === 'auto' || wmNormalized === 'ai') {
+      watermark = 'auto';
+    } else if (wmNormalized === 'gemini' || wmNormalized === 'sparkle' || wmNormalized === 'true' || wmNormalized === '1') {
       watermark = 'gemini';
     } else if (wmNormalized && wmNormalized !== 'none' && wmNormalized !== 'false' && wmNormalized !== '0') {
-      return jsonError(400, `Invalid watermark "${watermarkRaw}". Supported value: "gemini".`);
+      return jsonError(400, `Invalid watermark "${watermarkRaw}". Supported values: "auto", "gemini".`);
     }
 
     const durationSeconds = durationRaw ? Number(durationRaw) : null;
@@ -336,7 +338,7 @@ export async function POST(request) {
         'Content-Length': String(result.buffer.length),
         'Cache-Control': 'no-store',
         'X-GhostMeta-Mode': result.modeUsed,
-        'X-GhostMeta-Watermark': result.watermarkRemoved ? 'gemini-removed' : 'none',
+        'X-GhostMeta-Watermark': result.watermarkMode || (result.watermarkRemoved ? 'gemini-removed' : 'none'),
         'X-GhostMeta-MP4-Patched': result.mp4DurationPatched ? 'true' : 'false',
         'X-GhostMeta-Ms': String(elapsedMs)
       }

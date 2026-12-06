@@ -14,6 +14,7 @@ import { PNGCleaner } from '../../js/cleaners/png-cleaner.js';
 import { WebPCleaner } from '../../js/cleaners/webp-cleaner.js';
 import { MP4Cleaner } from '../../js/cleaners/mp4-cleaner.js';
 import { WebMCleaner } from '../../js/cleaners/webm-cleaner.js';
+import { detectWatermarksFromFrames } from '../detect-watermark.js';
 
 export const MAX_VERCEL_OUTPUT_BYTES = 4 * 1024 * 1024; // 4 MiB target (under Vercel 4.5 MB limit)
 export const MAX_REMOTE_FETCH_BYTES = 50 * 1024 * 1024; // 50 MiB safety cap for remote URL fetches
@@ -583,9 +584,9 @@ async function encodeBoundedImage(rawData, width, height, mimeType, isDeep) {
  * @param {string} mimeType
  * @param {Object} options
  * @param {'lossless'|'deep'} [options.mode='lossless']
- * @param {'gemini'|null} [options.watermark=null]
+ * @param {'auto'|'gemini'|null} [options.watermark=null]
  * @param {number|null} [options.durationSeconds=null]
- * @returns {Promise<{ buffer: Buffer, ext: string, contentType: string, modeUsed: string, watermarkRemoved: boolean, mp4DurationPatched: boolean }>}
+ * @returns {Promise<{ buffer: Buffer, ext: string, contentType: string, modeUsed: string, watermarkRemoved: boolean, watermarkMode: string, mp4DurationPatched: boolean }>}
  */
 export async function scrubMediaBuffer(inputBuffer, mimeType, options = {}) {
   const entry = MIME_MAP[mimeType];
@@ -594,18 +595,70 @@ export async function scrubMediaBuffer(inputBuffer, mimeType, options = {}) {
   }
 
   const isDeep = options.mode === 'deep';
+  const removeAutoAI = options.watermark === 'auto';
   const removeGemini = options.watermark === 'gemini';
 
-  // Step 1: Image Sharp path when deep scrub or Gemini corner removal is requested
-  if (entry.isImage && (isDeep || removeGemini)) {
+  // Step 1: Image Sharp path when deep scrub or AI/Gemini watermark removal is requested
+  if (entry.isImage && (isDeep || removeAutoAI || removeGemini)) {
     const { data, info } = await sharp(Buffer.from(inputBuffer), { failOn: 'none' })
       .rotate()
       .ensureAlpha()
       .raw()
       .toBuffer({ resolveWithObject: true });
 
-    if (removeGemini) {
+    let watermarkRemoved = false;
+    let watermarkMode = 'none';
+
+    if (removeAutoAI) {
+      let aiHandled = false;
+      try {
+        const previewScale = Math.min(1, 1024 / Math.max(info.width, info.height));
+        const pw = Math.max(32, Math.round(info.width * previewScale));
+        const ph = Math.max(32, Math.round(info.height * previewScale));
+        const previewJpg = await sharp(data, {
+          raw: { width: info.width, height: info.height, channels: 4 }
+        })
+          .resize(pw, ph, { fit: 'inside' })
+          .flatten({ background: '#ffffff' })
+          .jpeg({ quality: 86 })
+          .toBuffer();
+
+        const aiResult = await detectWatermarksFromFrames('image', [{
+          data: previewJpg.toString('base64'),
+          mimeType: 'image/jpeg',
+          timestamp: 0
+        }]);
+
+        if (aiResult.aiAvailable) {
+          aiHandled = true;
+          for (const box of aiResult.boxes) {
+            const x1 = box.x * info.width;
+            const y1 = box.y * info.height;
+            const x2 = (box.x + box.w) * info.width;
+            const y2 = (box.y + box.h) * info.height;
+            harmonicInpaintBox(data, info.width, info.height, x1, y1, x2, y2);
+          }
+          if (aiResult.boxes.length > 0) {
+            watermarkRemoved = true;
+            watermarkMode = `ai-auto(${aiResult.boxes.length})`;
+          }
+        }
+      } catch (err) {
+        console.warn('[/api/scrub] AI watermark auto-detection fallback:', err?.message);
+      }
+
+      if (!aiHandled) {
+        const detectedBox = detectGeminiSparkleBox(data, info.width, info.height);
+        if (detectedBox) {
+          harmonicInpaintBox(data, info.width, info.height, detectedBox.x1, detectedBox.y1, detectedBox.x2, detectedBox.y2);
+          watermarkRemoved = true;
+          watermarkMode = 'sparkle-fallback';
+        }
+      }
+    } else if (removeGemini) {
       inpaintGeminiCorner(data, info.width, info.height);
+      watermarkRemoved = true;
+      watermarkMode = 'gemini-removed';
     }
 
     if (isDeep) {
@@ -621,7 +674,8 @@ export async function scrubMediaBuffer(inputBuffer, mimeType, options = {}) {
       ext: entry.ext,
       contentType: mimeType,
       modeUsed: isDeep ? 'deep' : 'lossless+watermark',
-      watermarkRemoved: removeGemini,
+      watermarkRemoved,
+      watermarkMode,
       mp4DurationPatched: false
     };
   }
@@ -656,6 +710,7 @@ export async function scrubMediaBuffer(inputBuffer, mimeType, options = {}) {
     contentType: mimeType,
     modeUsed: isDeep ? 'deep-lossless-fallback' : 'lossless',
     watermarkRemoved: false,
+    watermarkMode: 'none',
     mp4DurationPatched
   };
 }

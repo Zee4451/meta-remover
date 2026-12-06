@@ -284,6 +284,21 @@ async function runGeminiDetection(apiKey, mediaType, frames) {
   throw lastErr || new Error('Gemini watermark detection failed.');
 }
 
+/**
+ * Reusable programmatic AI watermark detection for other server modules (e.g., /api/scrub?watermark=auto).
+ * @param {'image'|'video'} mediaType
+ * @param {Array<{ data: string, mimeType: string, timestamp?: number }>} frames
+ * @returns {Promise<{ aiAvailable: boolean, model: string|null, boxes: Array<Object> }>}
+ */
+export async function detectWatermarksFromFrames(mediaType, frames) {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    return { aiAvailable: false, model: null, boxes: [] };
+  }
+  const { model, boxes } = await runGeminiDetection(apiKey, mediaType, frames);
+  return { aiAvailable: true, model, boxes };
+}
+
 export async function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }

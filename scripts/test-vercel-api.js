@@ -340,8 +340,20 @@ async function main() {
       bigSrv.close();
     }
 
-    // ── 7. Error Handling ──
-    console.log('\n[7] Error handling (400 / 415)...');
+    // ── 7. ?watermark=auto (AI or sparkle fallback when offline) ──
+    console.log('\n[7] POST /api/scrub?mode=deep&watermark=auto...');
+    const savedGeminiKey = process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    const autoFd = new FormData();
+    autoFd.append('file', new Blob([geminiJpg], { type: 'image/jpeg' }), 'auto.jpg');
+    const autoRes = await fetch(`${BASE}/api/scrub?mode=deep&watermark=auto`, { method: 'POST', body: autoFd });
+    const autoOut = Buffer.from(await autoRes.arrayBuffer());
+    check(autoRes.status === 200, `watermark=auto returns 200 (got ${autoRes.status})`);
+    check(autoOut.length > 0 && autoRes.headers.get('x-ghostmeta-watermark') === 'sparkle-fallback', `watermark=auto falls back to sparkle-fallback offline (got ${autoRes.headers.get('x-ghostmeta-watermark')})`);
+    if (savedGeminiKey !== undefined) process.env.GEMINI_API_KEY = savedGeminiKey;
+
+    // ── 8. Error Handling ──
+    console.log('\n[8] Error handling (400 / 415)...');
     const badCt = await fetch(`${BASE}/api/scrub`, { method: 'POST', body: 'raw' });
     check(badCt.status === 415, `Unsupported Content-Type returns 415 (got ${badCt.status})`);
 
