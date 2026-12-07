@@ -308,6 +308,10 @@ class App {
     }
     if (this.roiAiDetectBtn) {
       this.roiAiDetectBtn.addEventListener('click', () => {
+        if (this._isRoiDetecting) {
+          this.showToast('⏳ Please wait — AI Auto-Detect is already scanning...', 'warning');
+          return;
+        }
         if (this.activeRoiItem) {
           this.runModalAiDetect(this.activeRoiItem, { autoTriggered: false });
         }
@@ -721,6 +725,7 @@ class App {
     if (!this.roiModal) return;
     this.activeRoiItem = item;
     this._modalUserEdited = false;
+    this.setRoiDetectLoading(false);
     this.updateRoiAiStatus('', 'hidden');
     const isVideo = item.file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(item.file.name);
 
@@ -803,9 +808,30 @@ class App {
     this.roiAiStatus.className = `roi-ai-status ${state}`;
   }
 
+  setRoiDetectLoading(isLoading) {
+    this._isRoiDetecting = Boolean(isLoading);
+    if (this.roiAiDetectBtn) {
+      this.roiAiDetectBtn.classList.toggle('is-loading', this._isRoiDetecting);
+      this.roiAiDetectBtn.setAttribute('aria-busy', String(this._isRoiDetecting));
+      this.roiAiDetectBtn.innerHTML = this._isRoiDetecting
+        ? '<span class="spinner-inline" aria-hidden="true"></span> Detecting...'
+        : '✨ AI Auto-Detect';
+    }
+    if (this.roiApplyBtn) {
+      this.roiApplyBtn.classList.toggle('is-loading', this._isRoiDetecting);
+      this.roiApplyBtn.setAttribute('aria-disabled', String(this._isRoiDetecting));
+      this.roiApplyBtn.setAttribute('aria-busy', String(this._isRoiDetecting));
+      this.roiApplyBtn.innerHTML = this._isRoiDetecting
+        ? '<span class="spinner-inline" aria-hidden="true"></span> AI Detecting...'
+        : 'Apply Box & Close';
+    }
+  }
+
   async runModalAiDetect(item, { autoTriggered = false } = {}) {
     if (!this.boxSelector || !item) return;
-    if (this.roiAiDetectBtn) this.roiAiDetectBtn.disabled = true;
+    const runId = (this._roiDetectRunId || 0) + 1;
+    this._roiDetectRunId = runId;
+    this.setRoiDetectLoading(true);
     this.updateRoiAiStatus('🤖 AI scanning watermark...', 'scanning');
 
     try {
@@ -855,7 +881,9 @@ class App {
         this.showToast('AI watermark scan failed; adjust box manually.', 'warning');
       }
     } finally {
-      if (this.roiAiDetectBtn) this.roiAiDetectBtn.disabled = false;
+      if (this._roiDetectRunId === runId) {
+        this.setRoiDetectLoading(false);
+      }
     }
   }
 
@@ -898,6 +926,8 @@ class App {
   }
 
   closeRoiModal() {
+    this._roiDetectRunId = (this._roiDetectRunId || 0) + 1;
+    this.setRoiDetectLoading(false);
     if (this.roiModal) {
       this.roiModal.classList.remove('open');
     }
@@ -920,6 +950,16 @@ class App {
   }
 
   applyRoiModal() {
+    if (this._isRoiDetecting) {
+      this.showToast('⏳ Please wait — ✨ AI Auto-Detect is still scanning for the watermark...', 'warning');
+      this.updateRoiAiStatus('⏳ Please wait — AI detecting watermark...', 'waiting');
+      if (this.roiAiStatus) {
+        this.roiAiStatus.classList.remove('pulse-warn');
+        void this.roiAiStatus.offsetWidth;
+        this.roiAiStatus.classList.add('pulse-warn');
+      }
+      return;
+    }
     if (!this.activeRoiItem || !this.boxSelector) {
       this.closeRoiModal();
       return;

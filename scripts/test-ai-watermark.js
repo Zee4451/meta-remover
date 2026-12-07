@@ -54,6 +54,10 @@ function startMockedAppServer(port = 3499) {
       }
       if (req.method === 'POST') {
         detectCalls++;
+        if (detectCalls === 2) {
+          // Simulate Vision latency on manual re-scan so inline spinner & early-click wait guard are verified reliably
+          await new Promise(r => setTimeout(r, 900));
+        }
         const chunks = [];
         for await (const c of req) chunks.push(c);
         lastPayload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -328,9 +332,48 @@ async function main() {
     check(modalBoxes.length >= 1 && modalBoxes.some(b => b.label === 'Veo AI Watermark'), `ROI modal automatically selected AI box: "${modalBoxes[0]?.label}" (total=${modalBoxes.length})`);
     check(modalBoxes[0].x < 0.05 && modalBoxes[0].y < 0.05, `AI box positioned at top-left where AI detected it (${modalBoxes[0].x}, ${modalBoxes[0].y})`);
 
-    // Click AI Auto-Detect button explicitly inside modal
+    // Click AI Auto-Detect button explicitly inside modal & verify inline loading + early click wait guard
     await page.click('#roiAiDetectBtn');
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(80);
+    const loadingState = await page.evaluate(() => ({
+      aiBtnLoading: document.getElementById('roiAiDetectBtn')?.classList.contains('is-loading'),
+      aiSpinner: Boolean(document.querySelector('#roiAiDetectBtn .spinner-inline')),
+      applyBtnLoading: document.getElementById('roiApplyBtn')?.classList.contains('is-loading'),
+      applyBtnText: document.getElementById('roiApplyBtn')?.textContent?.trim(),
+      applySpinner: Boolean(document.querySelector('#roiApplyBtn .spinner-inline'))
+    }));
+    check(
+      loadingState.aiBtnLoading && loadingState.aiSpinner && loadingState.applyBtnLoading && loadingState.applySpinner && loadingState.applyBtnText?.includes('AI Detecting'),
+      `Inline button spinners & loading states shown inside both buttons (${JSON.stringify(loadingState)})`
+    );
+
+    // Click Apply early before detection completes — modal MUST stay open and tell user to wait
+    await page.evaluate(() => {
+      const btn = document.getElementById('roiApplyBtn');
+      if (btn) btn.click();
+    });
+    await page.waitForTimeout(60);
+    const earlyClickState = await page.evaluate(() => ({
+      modalStillOpen: document.getElementById('roiModal')?.classList.contains('open'),
+      toastText: document.querySelector('#toastContainer .toast:last-child')?.textContent || '',
+      statusText: document.getElementById('roiAiStatus')?.textContent || ''
+    }));
+    check(
+      earlyClickState.modalStillOpen && /wait/i.test(earlyClickState.toastText) && /wait/i.test(earlyClickState.statusText),
+      `Early Apply click blocked modal close and prompted user to wait ("${earlyClickState.statusText.trim()}")`
+    );
+
+    await page.waitForTimeout(1050);
+    const afterDoneState = await page.evaluate(() => ({
+      aiBtnLoading: document.getElementById('roiAiDetectBtn')?.classList.contains('is-loading'),
+      applyBtnLoading: document.getElementById('roiApplyBtn')?.classList.contains('is-loading'),
+      applyBtnText: document.getElementById('roiApplyBtn')?.textContent?.trim()
+    }));
+    check(
+      !afterDoneState.aiBtnLoading && !afterDoneState.applyBtnLoading && afterDoneState.applyBtnText === 'Apply Box & Close',
+      `Buttons restored to active state after detection completed ("${afterDoneState.applyBtnText}")`
+    );
+
     const aiStatusText = await page.textContent('#roiAiStatus');
     check(aiStatusText && aiStatusText.includes('Gemini AI'), `Manual "✨ AI Auto-Detect" button updated status ("${aiStatusText.trim()}")`);
 
