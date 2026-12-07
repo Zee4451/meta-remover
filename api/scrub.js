@@ -255,24 +255,39 @@ export async function POST(request) {
         return jsonError(400, 'Invalid JSON body.');
       }
 
-      if (!body || typeof body.url !== 'string' || !body.url.trim()) {
-        return jsonError(400, 'Missing required "url" string in JSON body.');
-      }
-
-      if (!modeRaw && typeof body.mode === 'string') {
+      if (!modeRaw && typeof body?.mode === 'string') {
         modeRaw = body.mode;
       }
-      if (!watermarkRaw && typeof body.watermark === 'string') {
+      if (!watermarkRaw && typeof body?.watermark === 'string') {
         watermarkRaw = body.watermark;
       }
 
-      try {
-        const fetched = await fetchRemoteMedia(body.url.trim());
-        inputBuffer = fetched.buffer;
-        declaredMime = fetched.declaredMime;
-        filename = fetched.filename;
-      } catch (err) {
-        return jsonError(400, err.message || 'Failed to fetch remote URL.');
+      const rawDataUri = typeof body?.dataUri === 'string' ? body.dataUri.trim() : '';
+      const rawBase64 = typeof body?.base64 === 'string' ? body.base64.trim() : '';
+
+      if (rawDataUri) {
+        const match = rawDataUri.match(/^data:([^;]+);base64,(.+)$/s);
+        if (!match) {
+          return jsonError(400, 'Invalid "dataUri" format. Expected "data:<mime>;base64,<data>".');
+        }
+        declaredMime = match[1].trim().toLowerCase();
+        inputBuffer = Buffer.from(match[2].trim(), 'base64');
+        filename = body.filename || 'upload';
+      } else if (rawBase64) {
+        declaredMime = typeof body?.mimeType === 'string' ? body.mimeType.trim().toLowerCase() : '';
+        inputBuffer = Buffer.from(rawBase64, 'base64');
+        filename = body.filename || 'upload';
+      } else if (typeof body?.url === 'string' && body.url.trim()) {
+        try {
+          const fetched = await fetchRemoteMedia(body.url.trim());
+          inputBuffer = fetched.buffer;
+          declaredMime = fetched.declaredMime;
+          filename = fetched.filename;
+        } catch (err) {
+          return jsonError(400, err.message || 'Failed to fetch remote URL.');
+        }
+      } else {
+        return jsonError(400, 'Missing required "url", "dataUri", or "base64" field in JSON body.');
       }
     } else {
       return jsonError(

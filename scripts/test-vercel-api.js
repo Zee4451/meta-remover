@@ -340,8 +340,8 @@ async function main() {
       bigSrv.close();
     }
 
-    // ── 7. ?watermark=auto (AI or sparkle fallback when offline) ──
-    console.log('\n[7] POST /api/scrub?mode=deep&watermark=auto...');
+    // ── 7. ?watermark=auto & JSON dataUri input ──
+    console.log('\n[7] POST /api/scrub?mode=deep&watermark=auto & JSON dataUri...');
     const savedGeminiKey = process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_API_KEY;
     const autoFd = new FormData();
@@ -350,6 +350,14 @@ async function main() {
     const autoOut = Buffer.from(await autoRes.arrayBuffer());
     check(autoRes.status === 200, `watermark=auto returns 200 (got ${autoRes.status})`);
     check(autoOut.length > 0 && autoRes.headers.get('x-ghostmeta-watermark') === 'sparkle-fallback', `watermark=auto falls back to sparkle-fallback offline (got ${autoRes.headers.get('x-ghostmeta-watermark')})`);
+
+    const dataUriRes = await fetch(`${BASE}/api/scrub?mode=deep&watermark=gemini`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUri: `data:image/jpeg;base64,${geminiJpg.toString('base64')}` })
+    });
+    const dataUriOut = Buffer.from(await dataUriRes.arrayBuffer());
+    check(dataUriRes.status === 200 && dataUriOut[0] === 0xFF && dataUriOut[1] === 0xD8, `JSON dataUri input returns scrubbed JPEG (got ${dataUriRes.status})`);
     if (savedGeminiKey !== undefined) process.env.GEMINI_API_KEY = savedGeminiKey;
 
     // ── 8. Error Handling ──
