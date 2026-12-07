@@ -232,6 +232,21 @@ async function main() {
       mergedVideo.length === 1 && mergedVideo[0].w < 0.08 && mergedVideo[0].h < 0.08,
       `Median multi-frame clustering resisted 1 noisy frame bloat (${mergedVideo[0]?.w}x${mergedVideo[0]?.h})`
     );
+
+    // Regression: interior scene hallucinations + 1-frame noise must be filtered out when bottom-right Gemini exists
+    const sceneNoiseVideo = normalizeAndMergeDetections([
+      { frameIndex: 0, ymin: 910, xmin: 890, ymax: 960, xmax: 960, label: 'Gemini', confidence: 0.94 },
+      { frameIndex: 1, ymin: 912, xmin: 892, ymax: 962, xmax: 962, label: 'Gemini', confidence: 0.95 },
+      { frameIndex: 2, ymin: 909, xmin: 889, ymax: 959, xmax: 959, label: 'Gemini', confidence: 0.93 },
+      { frameIndex: 1, ymin: 350, xmin: 120, ymax: 550, xmax: 340, label: 'watermark', confidence: 0.82 },
+      { frameIndex: 2, ymin: 430, xmin: 520, ymax: 540, xmax: 690, label: 'watermark', confidence: 0.84 },
+      { frameIndex: 3, ymin: 310, xmin: 260, ymax: 420, xmax: 510, label: 'watermark', confidence: 0.79 },
+      { frameIndex: 4, ymin: 400, xmin: 760, ymax: 560, xmax: 940, label: 'watermark', confidence: 0.72 }
+    ], frames);
+    check(
+      sceneNoiseVideo.length === 1 && sceneNoiseVideo[0].label === 'Gemini',
+      `Filtered interior/1-frame scene hallucinations, kept only persistent bottom-right Gemini (${sceneNoiseVideo.length} box)`
+    );
   }
 
   // ── 2. Browser Integration Test with Mocked Gemini Vision Endpoint ──

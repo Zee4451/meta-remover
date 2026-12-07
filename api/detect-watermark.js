@@ -78,10 +78,20 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
   const pad = 0.002; // Minimal anti-alias margin; avoid inflating tight icon detections
   const perFrame = [];
 
+  const isEdgeOrCornerBox = (x, y, w, h) => {
+    const cx = x + w * 0.5;
+    const cy = y + h * 0.5;
+    const inCorner = (cx <= 0.28 || cx >= 0.72) && (cy <= 0.26 || cy >= 0.74);
+    const inTopBottomStrip = cy <= 0.14 || cy >= 0.86;
+    const touchesOuterRim = x <= 0.03 || y <= 0.03 || (x + w) >= 0.97 || (y + h) >= 0.97;
+    return inCorner || inTopBottomStrip || touchesOuterRim;
+  };
+  const namedWatermarkRe = /gemini|imagen|veo|sora|runway|kling|luma|pika|hailuo|midjourney|meta|grok|tiktok|capcut|reels|shutterstock|getty|istock|adobe|alamy|freepik|sparkle/i;
+
   for (const item of rawWatermarks) {
     if (!item || typeof item !== 'object') continue;
     const conf = Number(item.confidence ?? 0);
-    if (!Number.isFinite(conf) || conf < 0.45) continue;
+    if (!Number.isFinite(conf) || conf < 0.62) continue;
 
     const frameIdx = Math.max(0, Math.min(frames.length - 1, Number(item.frameIndex ?? 0) | 0));
     const ymin = Number(item.ymin);
@@ -102,6 +112,13 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
     // Reject degenerate or overly massive boxes (>35% of frame area) that would blur main content
     if (nw < 0.01 || nh < 0.01 || nw * nh > 0.35) continue;
 
+    const label = String(item.label || 'AI Watermark').slice(0, 40);
+    const inEdge = isEdgeOrCornerBox(nx1, ny1, nw, nh);
+    const isNamedBrand = namedWatermarkRe.test(label);
+
+    // Reject ambiguous interior scene detections (lights, UI cards, laptops, chairs, bokeh)
+    if (!inEdge && !(isNamedBrand && conf >= 0.86)) continue;
+
     perFrame.push({
       frameIndex: frameIdx,
       timestamp: Number(frames[frameIdx]?.timestamp ?? 0),
@@ -109,7 +126,7 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
       y: +ny1.toFixed(4),
       w: +nw.toFixed(4),
       h: +nh.toFixed(4),
-      label: String(item.label || 'AI Watermark').slice(0, 40),
+      label,
       confidence: +Math.min(1, Math.max(0, conf)).toFixed(2)
     });
   }
@@ -117,34 +134,34 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
   if (perFrame.length === 0) return [];
 
   // Single image or single frame: deduplicate overlapping boxes on the same frame
-  if (frames.length <= 1) {
-    const merged = [];
-    for (const box of perFrame.sort((a, b) => b.confidence - a.confidence)) {
-      const existing = merged.find(m => boxIoU(m, box) >= 0.35);
-      if (existing) {
-        const rx2 = Math.max(existing.x + existing.w, box.x + box.w);
-        const ry2 = Math.max(existing.y + existing.h, box.y + box.h);
-        existing.x = +Math.min(existing.x, box.x).toFixed(4);
-        existing.y = +Math.min(existing.y, box.y).toFixed(4);
-        existing.w = +(rx2 - existing.x).toFixed(4);
-        existing.h = +(ry2 - existing.y).toFixed(4);
-        existing.confidence = Math.max(existing.confidence, box.confidence);
-      } else {
-        merged.push({
-          x: box.x,
-          y: box.y,
-          w: box.w,
-          h: box.h,
-          label: box.label,
-          confidence: box.confidence,
-          aiDetected: true,
-          startTime: 0,
-          endTime: Infinity
-        });
+    if (frames.length <= 1) {
+      const merged = [];
+      for (const box of perFrame.sort((a, b) => b.confidence - a.confidence)) {
+        const existing = merged.find(m => boxIoU(m, box) >= 0.35);
+        if (existing) {
+          const rx2 = Math.max(existing.x + existing.w, box.x + box.w);
+          const ry2 = Math.max(existing.y + existing.h, box.y + box.h);
+          existing.x = +Math.min(existing.x, box.x).toFixed(4);
+          existing.y = +Math.min(existing.y, box.y).toFixed(4);
+          existing.w = +(rx2 - existing.x).toFixed(4);
+          existing.h = +(ry2 - existing.y).toFixed(4);
+          existing.confidence = Math.max(existing.confidence, box.confidence);
+        } else {
+          merged.push({
+            x: box.x,
+            y: box.y,
+            w: box.w,
+            h: box.h,
+            label: box.label,
+            confidence: box.confidence,
+            aiDetected: true,
+            startTime: 0,
+            endTime: Infinity
+          });
+        }
       }
+      return merged.slice(0, 3);
     }
-    return merged.slice(0, 5);
-  }
 
   // Multi-frame video: cluster spatially consistent detections across frames
   const clusters = [];
@@ -184,12 +201,23 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
     }
   }
 
-  // Clusters seen in >=2 frames (or single cluster across video) become persistent full-duration boxes.
-  // Moving watermarks seen at distinct positions get time windows around their frame timestamp.
+  // Keep persistent multi-frame clusters; for 3+ frames, discard isolated 1-frame hallucinations
+  // (allow high-confidence named moving watermarks or 2-frame pairs where switching happens once per frame)
   const sortedTimestamps = frames.map(f => Number(f.timestamp ?? 0)).sort((a, b) => a - b);
-  return clusters
-    .sort((a, b) => b.confidence - a.confidence)
-    .slice(0, 6)
+  const hasPersistentCluster = clusters.some(c => c.frameIndices.size >= 2);
+  const filteredClusters = clusters.filter((c) => {
+    if (c.frameIndices.size >= 2) return true;
+    if (frames.length <= 2) return c.confidence >= 0.78;
+    // In a 3+ frame video: if another cluster is genuinely persistent across frames, drop 1-frame noise
+    if (hasPersistentCluster) {
+      return namedWatermarkRe.test(c.label || '') && c.confidence >= 0.90 && isEdgeOrCornerBox(c.x, c.y, c.w, c.h);
+    }
+    return c.confidence >= 0.88 && isEdgeOrCornerBox(c.x, c.y, c.w, c.h);
+  });
+
+  return filteredClusters
+    .sort((a, b) => (b.frameIndices.size - a.frameIndices.size) || (b.confidence - a.confidence))
+    .slice(0, 3)
     .map(c => {
       const boxList = c.members || [c];
       const median = (arr) => {
@@ -248,23 +276,24 @@ function buildDetectionPrompt(mediaType, frameCount) {
   return [
     `You are a precision computer-vision watermark detector analyzing ${frameCount} ${mediaType === 'video' ? 'chronological video frames' : 'image'} (frameIndex 0 to ${frameCount - 1}).`,
     mediaType === 'video'
-      ? 'VIDEO RULE: Inspect EVERY frame individually (0 through ' + (frameCount - 1) + ') because watermarks can jump between corners/positions across frames or briefly blend into bright/dark backgrounds.'
+      ? 'VIDEO RULE: Inspect EVERY frame (0 through ' + (frameCount - 1) + ') and report ONLY real overlaid watermarks that clearly sit on top of the frame. Do NOT invent extra detections on moving furniture, lighting, or scene text.'
       : '',
-    'Task: Locate ONLY overlaid watermarks, AI provenance badges, creator logos, or text stamps placed on top of the visual media.',
+    'Task: Locate ONLY overlaid watermarks or AI generator corner stamps placed on top of the visual media.',
     'Common examples to detect:',
-    '- Google Gemini / Imagen 4-point sparkle icon (✦) or "Imagen" / "Veo" text badge',
+    '- Google Gemini / Imagen 4-point sparkle icon (✦) or "Imagen" / "Veo" text badge in a corner',
     '- OpenAI Sora / ChatGPT watermark, Runway, Kling, Luma, Pika, Hailuo, Midjourney, Meta AI, Grok, Higgsfield',
     '- Social/editor overlays: TikTok logo + @handle, CapCut, Reels, YouTube Shorts, Canva, stock photo watermarks (Shutterstock, Getty, iStock, Adobe Stock, Freepik)',
-    '- Corner "AI Generated" / "Made with AI" badges or translucent brand marks anywhere in the frame (any corner, edge, or floating position)',
+    '- Corner "AI Generated" / "Made with AI" badges near outer frame edges/corners',
     'STRICT EXCLUSIONS — DO NOT mark:',
-    '- Real objects inside the scene (streetlights, stars in night sky, neon signs, car license plates, book/shirt text, UI screenshots unless clearly an overlaid media watermark, faces, or hands).',
+    '- Ad headlines, marketing text, UI mockups on laptops/phones, glowing 3D badges/holograms (e.g. "0% TRANSACTION FEES"), lamps, window light/glare, sparkles/bokeh inside the scene, furniture, faces, or objects.',
+    '- NEVER return duplicate or speculative "watermark" boxes in the middle of a scene when a clean corner watermark (like the bottom-right Gemini sparkle) is present.',
     'Coordinate format: Return PIXEL-TIGHT bounding boxes using [ymin, xmin, ymax, xmax] normalized to 0..1000 (where 0 is top/left and 1000 is bottom/right).',
     'STRICT TIGHTNESS RULES:',
     '- Hug ONLY the exact outermost visible pixels/tips/strokes of the watermark glyph, sparkle, or text with ZERO extra empty background margin.',
     '- Do NOT include nearby scene captions, edges, or blank corner space inside the box.',
     '- Small corner icons like the Google Gemini 4-point sparkle (✦) are very compact (usually 25–65 units wide and tall out of 1000); keep their box tight around the star tips.',
     'If there is NO visible watermark, return {"watermarks": []}.'
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 async function runGeminiDetection(apiKey, mediaType, frames) {

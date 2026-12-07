@@ -126,23 +126,14 @@ export class AIWatermarkDetector {
               const rawBoxes = Array.isArray(json.boxes) ? json.boxes : [];
               const boxes = this.tightenDetectedBoxes(rawBoxes, frames);
 
-              // Consensus fallback: rescue clear high-confidence stars/static video overlays if Vision missed them
+              // Consensus fallback: rescue clear high-confidence stars/static video overlays ONLY if Vision found none
               const rescuedLocal = localBoxes.filter((lb) => (lb.confidence || 0) >= 0.78);
               if (boxes.length === 0 && rescuedLocal.length > 0) {
                 return {
                   source: 'gemini-ai',
                   model: json.model || cap.model,
-                  boxes: rescuedLocal.slice(0, 3)
+                  boxes: rescuedLocal.slice(0, 2)
                 };
-              }
-
-              // Merge non-overlapping high-confidence corner star if Gemini caught only part of the media
-              for (const lb of localBoxes) {
-                if ((lb.confidence || 0) < 0.84) continue;
-                const overlaps = boxes.some((b) => this._boxIoU(b, lb) >= 0.15);
-                if (!overlaps && boxes.length < 6) {
-                  boxes.push(lb);
-                }
               }
 
               return {
