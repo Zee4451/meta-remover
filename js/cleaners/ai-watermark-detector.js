@@ -120,7 +120,8 @@ export class AIWatermarkDetector {
           if (res.ok) {
             const json = await res.json();
             if (json.ok && json.aiAvailable) {
-              const boxes = Array.isArray(json.boxes) ? json.boxes : [];
+              const rawBoxes = Array.isArray(json.boxes) ? json.boxes : [];
+              const boxes = this.tightenDetectedBoxes(rawBoxes, frames);
               return {
                 source: 'gemini-ai',
                 model: json.model || cap.model,
@@ -545,7 +546,7 @@ export class AIWatermarkDetector {
       }
 
       if (best) {
-        const pad = Math.round(best.r * 1.3) + 10;
+        const pad = best.r + Math.max(4, Math.round(best.r * 0.18));
         const bx = Math.max(0, best.x - pad) / width;
         const by = Math.max(0, best.y - pad) / height;
         const bw = Math.min(1 - bx, (pad * 2) / width);
@@ -565,5 +566,250 @@ export class AIWatermarkDetector {
     }
 
     return results;
+  }
+
+  /**
+   * Refine coarse AI-detected bounding boxes so they tightly hug the actual visible watermark glyph/sparkle
+   * instead of covering large empty margins or nearby scene elements.
+   */
+  static tightenDetectedBoxes(boxes, frames) {
+    if (!Array.isArray(boxes) || boxes.length === 0) return [];
+    const imgData = frames?.[0]?.imageData;
+    if (!imgData || imgData.width < 96 || imgData.height < 96) return boxes;
+
+    const { data, width, height } = imgData;
+
+    return boxes.map((box) => {
+      const rw = Math.round((box.w || 0) * width);
+      const rh = Math.round((box.h || 0) * height);
+      if (rw < 18 || rh < 18) return box;
+
+      const rx = Math.max(0, Math.round((box.x || 0) * width));
+      const ry = Math.max(0, Math.round((box.y || 0) * height));
+      const clampedW = Math.min(width - rx, rw);
+      const clampedH = Math.min(height - ry, rh);
+      if (clampedW < 18 || clampedH < 18) return box;
+
+      const labelStr = String(box.label || '');
+      const isCompact = clampedW <= width * 0.30 && clampedH <= height * 0.30;
+      const mayBeStar = isCompact || /gemini|sparkle|star|imagen/i.test(labelStr);
+
+      if (mayBeStar) {
+        const starSnap = this._snapBoxTo4PointStar(data, width, height, rx, ry, clampedW, clampedH);
+        if (starSnap) {
+          const origArea = clampedW * clampedH;
+          const tightArea = starSnap.wPx * starSnap.hPx;
+          if (tightArea > 0 && tightArea < origArea * 0.85) {
+            return {
+              ...box,
+              x: +(starSnap.xPx / width).toFixed(4),
+              y: +(starSnap.yPx / height).toFixed(4),
+              w: +(starSnap.wPx / width).toFixed(4),
+              h: +(starSnap.hPx / height).toFixed(4)
+            };
+          }
+        }
+      }
+
+      // Trim excess blank padding inside oversized non-star boxes
+      const isOversized = (clampedW * clampedH) / (width * height) > 0.008 || (clampedW > 56 && clampedH > 56);
+      if (isOversized) {
+        const trimmed = this._trimQuietMargins(data, width, height, rx, ry, clampedW, clampedH);
+        if (trimmed) {
+          return {
+            ...box,
+            x: +(trimmed.xPx / width).toFixed(4),
+            y: +(trimmed.yPx / height).toFixed(4),
+            w: +(trimmed.wPx / width).toFixed(4),
+            h: +(trimmed.hPx / height).toFixed(4)
+          };
+        }
+      }
+
+      return box;
+    });
+  }
+
+  /**
+   * Find a bright or dark 4-point sparkle watermark inside the coarse AI ROI and measure its tight bounds.
+   */
+  static _snapBoxTo4PointStar(data, imgW, imgH, rx, ry, rw, rh) {
+    const padSearch = 4;
+    const sx = Math.max(0, rx - padSearch);
+    const sy = Math.max(0, ry - padSearch);
+    const sw = Math.min(imgW - sx, rw + padSearch * 2);
+    const sh = Math.min(imgH - sy, rh + padSearch * 2);
+    const minSide = Math.min(sw, sh);
+    if (minSide < 18) return null;
+
+    const total = sw * sh;
+    const lum = new Float32Array(total);
+    const sat = new Float32Array(total);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const p = ((sy + y) * imgW + (sx + x)) * 4;
+        const r = data[p], g = data[p + 1], b = data[p + 2];
+        const idx = y * sw + x;
+        lum[idx] = 0.299 * r + 0.587 * g + 0.114 * b;
+        sat[idx] = Math.max(r, g, b) - Math.min(r, g, b);
+      }
+    }
+
+    const minR = Math.max(5, Math.round(minSide * 0.09));
+    const maxR = Math.min(44, Math.round(minSide * 0.45));
+    const testRadii = [];
+    for (let r = minR; r <= maxR; r += (r < 16 ? 2 : 4)) testRadii.push(r);
+    if (testRadii.length === 0) return null;
+
+    let bestScore = 0;
+    let best = null;
+
+    for (const R of testRadii) {
+      const outerR = Math.round(R * 1.4);
+      const margin = outerR + 1;
+      if (sw <= margin * 2 || sh <= margin * 2) continue;
+
+      for (let y = margin; y < sh - margin; y += 2) {
+        for (let x = margin; x < sw - margin; x += 2) {
+          if (sat[y * sw + x] > 55) continue;
+
+          let inSum = 0, inCnt = 0, outSum = 0, outCnt = 0;
+          const step = R <= 12 ? 1 : 2;
+          for (let dy = -outerR; dy <= outerR; dy += step) {
+            for (let dx = -outerR; dx <= outerR; dx += step) {
+              const nx = Math.abs(dx) / R;
+              const ny = Math.abs(dy) / R;
+              const norm = Math.sqrt(nx) + Math.sqrt(ny);
+              const idx = (y + dy) * sw + (x + dx);
+              if (norm <= 1.0) {
+                inSum += lum[idx];
+                inCnt++;
+              } else if (nx * nx + ny * ny <= 1.55) {
+                outSum += lum[idx];
+                outCnt++;
+              }
+            }
+          }
+          if (inCnt < 4 || outCnt < 6) continue;
+
+          const contrast = (inSum / inCnt) - (outSum / outCnt);
+          const absContrast = Math.abs(contrast);
+          if (absContrast < 5.5) continue;
+
+          const sign = contrast >= 0 ? 1 : -1;
+          const tipY1 = lum[(y - R) * sw + x];
+          const tipY2 = lum[(y + R) * sw + x];
+          const tipX1 = lum[y * sw + (x - R)];
+          const tipX2 = lum[y * sw + (x + R)];
+          const avgTips = (tipY1 + tipY2 + tipX1 + tipX2) * 0.25;
+
+          const diagD = Math.max(2, Math.round(R * 0.65));
+          const avgDiag = (
+            lum[(y - diagD) * sw + (x - diagD)] +
+            lum[(y - diagD) * sw + (x + diagD)] +
+            lum[(y + diagD) * sw + (x - diagD)] +
+            lum[(y + diagD) * sw + (x + diagD)]
+          ) * 0.25;
+
+          const signedTipContrast = (avgTips - avgDiag) * sign;
+          const asym = Math.max(Math.abs(tipX1 - tipX2), Math.abs(tipY1 - tipY2));
+          if (signedTipContrast > 4.2 && asym < Math.max(24, absContrast * 2.2)) {
+            const score = (absContrast * 1.2 + signedTipContrast * 1.7) - asym * 0.55;
+            if (score > bestScore && score > 13.5) {
+              bestScore = score;
+              best = { lx: x, ly: y, r: R, sign, outBg: outSum / outCnt };
+            }
+          }
+        }
+      }
+    }
+
+    if (!best) return null;
+
+    // Measure exact outer tip extent so box hugs ONLY the star tips (+ ~20% anti-alias feather)
+    const centerDiff = Math.abs(lum[best.ly * sw + best.lx] - best.outBg);
+    const minTipDiff = Math.max(3.5, centerDiff * 0.20);
+    const maxProbe = Math.min(Math.round(best.r * 1.35), Math.floor(minSide * 0.48));
+    let tipRadius = best.r;
+    for (let d = Math.max(4, Math.round(best.r * 0.65)); d <= maxProbe; d++) {
+      const dirs = [
+        [best.lx + d, best.ly],
+        [best.lx - d, best.ly],
+        [best.lx, best.ly + d],
+        [best.lx, best.ly - d]
+      ];
+      let hits = 0;
+      for (const [px, py] of dirs) {
+        if (px >= 0 && px < sw && py >= 0 && py < sh) {
+          if ((lum[py * sw + px] - best.outBg) * best.sign >= minTipDiff) hits++;
+        }
+      }
+      if (hits >= 2) tipRadius = d;
+    }
+
+    const feather = Math.max(3, Math.round(tipRadius * 0.22));
+    const halfSpan = tipRadius + feather;
+    const cx = sx + best.lx;
+    const cy = sy + best.ly;
+    const xPx = Math.max(0, cx - halfSpan);
+    const yPx = Math.max(0, cy - halfSpan);
+    const wPx = Math.max(14, Math.min(imgW - xPx, halfSpan * 2));
+    const hPx = Math.max(14, Math.min(imgH - yPx, halfSpan * 2));
+    return { xPx, yPx, wPx, hPx };
+  }
+
+  /**
+   * Trim quiet background padding around non-star watermarks using local high-pass activity.
+   */
+  static _trimQuietMargins(data, imgW, imgH, rx, ry, rw, rh) {
+    if (rw < 28 || rh < 28) return null;
+    const rowEnergy = new Float32Array(rh);
+    const colEnergy = new Float32Array(rw);
+    const d = 3;
+
+    const getLum = (gx, gy) => {
+      const p = (gy * imgW + gx) * 4;
+      return 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+    };
+
+    for (let y = d; y < rh - d; y++) {
+      for (let x = d; x < rw - d; x++) {
+        const gx = rx + x;
+        const gy = ry + y;
+        const c = getLum(gx, gy);
+        const avg = (getLum(gx - d, gy) + getLum(gx + d, gy) + getLum(gx, gy - d) + getLum(gx, gy + d)) * 0.25;
+        const hp = Math.abs(c - avg);
+        if (hp > 7) {
+          rowEnergy[y] += hp;
+          colEnergy[x] += hp;
+        }
+      }
+    }
+
+    let maxRow = 0, maxCol = 0;
+    for (let y = 0; y < rh; y++) if (rowEnergy[y] > maxRow) maxRow = rowEnergy[y];
+    for (let x = 0; x < rw; x++) if (colEnergy[x] > maxCol) maxCol = colEnergy[x];
+    if (maxRow < 35 || maxCol < 35) return null;
+
+    const rowThresh = maxRow * 0.16;
+    const colThresh = maxCol * 0.16;
+    let top = 0, bottom = rh - 1, left = 0, right = rw - 1;
+    while (top < bottom && rowEnergy[top] < rowThresh) top++;
+    while (bottom > top && rowEnergy[bottom] < rowThresh) bottom--;
+    while (left < right && colEnergy[left] < colThresh) left++;
+    while (right > left && colEnergy[right] < colThresh) right--;
+
+    const pad = 4;
+    top = Math.max(0, top - pad);
+    left = Math.max(0, left - pad);
+    bottom = Math.min(rh - 1, bottom + pad);
+    right = Math.min(rw - 1, right + pad);
+
+    const newW = right - left + 1;
+    const newH = bottom - top + 1;
+    if (newW < 20 || newH < 20) return null;
+    if (newW * newH >= rw * rh * 0.85 || newW < rw * 0.32 || newH < rh * 0.32) return null;
+
+    return { xPx: rx + left, yPx: ry + top, wPx: newW, hPx: newH };
   }
 }

@@ -75,7 +75,7 @@ function boxIoU(a, b) {
 export function normalizeAndMergeDetections(rawWatermarks, frames) {
   if (!Array.isArray(rawWatermarks) || rawWatermarks.length === 0) return [];
 
-  const pad = 0.008; // Slight margin so anti-aliased edges and drop shadows are cleanly covered
+  const pad = 0.002; // Minimal anti-alias margin; avoid inflating tight icon detections
   const perFrame = [];
 
   for (const item of rawWatermarks) {
@@ -237,7 +237,11 @@ function buildDetectionPrompt(mediaType, frameCount) {
     '- Corner "AI Generated" / "Made with AI" badges or translucent brand marks anywhere in the frame (any corner, edge, or floating position)',
     'STRICT EXCLUSIONS — DO NOT mark:',
     '- Real objects inside the scene (streetlights, stars in night sky, neon signs, car license plates, book/shirt text, UI screenshots unless clearly an overlaid media watermark, faces, or hands).',
-    'Coordinate format: Return tight bounding boxes using [ymin, xmin, ymax, xmax] normalized to 0..1000 (where 0 is top/left and 1000 is bottom/right).',
+    'Coordinate format: Return PIXEL-TIGHT bounding boxes using [ymin, xmin, ymax, xmax] normalized to 0..1000 (where 0 is top/left and 1000 is bottom/right).',
+    'STRICT TIGHTNESS RULES:',
+    '- Hug ONLY the exact outermost visible pixels/tips/strokes of the watermark glyph, sparkle, or text with ZERO extra empty background margin.',
+    '- Do NOT include nearby scene captions, edges, or blank corner space inside the box.',
+    '- Small corner icons like the Google Gemini 4-point sparkle (✦) are very compact (usually 25–65 units wide and tall out of 1000); keep their box tight around the star tips.',
     'If there is NO visible watermark, return {"watermarks": []}.'
   ].join('\n');
 }

@@ -631,11 +631,31 @@ export async function scrubMediaBuffer(inputBuffer, mimeType, options = {}) {
 
         if (aiResult.aiAvailable) {
           aiHandled = true;
+          const sparkleBox = (aiResult.boxes.length > 0 && (info.width >= 32 && info.height >= 32))
+            ? detectGeminiSparkleBox(data, info.width, info.height)
+            : null;
           for (const box of aiResult.boxes) {
-            const x1 = box.x * info.width;
-            const y1 = box.y * info.height;
-            const x2 = (box.x + box.w) * info.width;
-            const y2 = (box.y + box.h) * info.height;
+            let x1 = box.x * info.width;
+            let y1 = box.y * info.height;
+            let x2 = (box.x + box.w) * info.width;
+            let y2 = (box.y + box.h) * info.height;
+
+            // If Gemini returned an oversized corner box around a tiny 4-point star, snap to pixel-tight sparkle bounds
+            if (sparkleBox && /gemini|sparkle|star|imagen/i.test(box.label || '')) {
+              const cx = (sparkleBox.x1 + sparkleBox.x2) * 0.5;
+              const cy = (sparkleBox.y1 + sparkleBox.y2) * 0.5;
+              if (cx >= x1 - 12 && cx <= x2 + 12 && cy >= y1 - 12 && cy <= y2 + 12) {
+                const sArea = (sparkleBox.x2 - sparkleBox.x1) * (sparkleBox.y2 - sparkleBox.y1);
+                const aiArea = (x2 - x1) * (y2 - y1);
+                if (sArea > 0 && sArea < aiArea) {
+                  x1 = sparkleBox.x1;
+                  y1 = sparkleBox.y1;
+                  x2 = sparkleBox.x2;
+                  y2 = sparkleBox.y2;
+                }
+              }
+            }
+
             harmonicInpaintBox(data, info.width, info.height, x1, y1, x2, y2);
           }
           if (aiResult.boxes.length > 0) {

@@ -11,6 +11,7 @@ import {
   POST as detectPOST,
   normalizeAndMergeDetections
 } from '../api/detect-watermark.js';
+import { AIWatermarkDetector } from '../js/cleaners/ai-watermark-detector.js';
 
 let passed = 0;
 let failed = 0;
@@ -153,6 +154,40 @@ async function main() {
   check(movingVideoBoxes[0].endTime === 1.5 && movingVideoBoxes[1].startTime === 1.5, 'Moving boxes partition around midpoint timestamp (1.5s)');
 
   if (origKey !== undefined) process.env.GEMINI_API_KEY = origKey;
+
+  // Tightening test: oversized AI box around a compact 4-point star shrinks tightly onto star bounds
+  {
+    const w = 512, h = 512;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      data[i * 4] = 40;
+      data[i * 4 + 1] = 44;
+      data[i * 4 + 2] = 48;
+      data[i * 4 + 3] = 255;
+    }
+    const cx = 480, cy = 480, starR = 14;
+    for (let y = cy - starR - 2; y <= cy + starR + 2; y++) {
+      for (let x = cx - starR - 2; x <= cx + starR + 2; x++) {
+        const d = Math.sqrt(Math.abs(x - cx) / starR) + Math.sqrt(Math.abs(y - cy) / starR);
+        if (d <= 1.0 && x >= 0 && x < w && y >= 0 && y < h) {
+          const p = (y * w + x) * 4;
+          data[p] = 225;
+          data[p + 1] = 225;
+          data[p + 2] = 228;
+        }
+      }
+    }
+    const oversizedAiBox = [{
+      x: 0.78, y: 0.78, w: 0.21, h: 0.21,
+      label: 'Gemini sparkle', confidence: 0.94, aiDetected: true
+    }];
+    const tightened = AIWatermarkDetector.tightenDetectedBoxes(oversizedAiBox, [{ imageData: { data, width: w, height: h } }]);
+    const tb = tightened[0];
+    check(
+      tb.w < 0.10 && tb.h < 0.10 && (tb.x * w) <= (cx - 10) && ((tb.x + tb.w) * w) >= (cx + 10),
+      `Tightened oversized AI sparkle box from 21%×21% down to ${(tb.w * 100).toFixed(1)}%×${(tb.h * 100).toFixed(1)}% around star`
+    );
+  }
 
   // ── 2. Browser Integration Test with Mocked Gemini Vision Endpoint ──
   console.log('\n[2] Testing browser UI automatic AI detection (image & video)...');

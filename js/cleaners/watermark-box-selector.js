@@ -220,7 +220,7 @@ export class WatermarkBoxSelector {
       }
 
       if (best) {
-        const pad = Math.round(best.r + 14);
+        const pad = best.r + Math.max(4, Math.round(best.r * 0.18));
         const bx = Math.max(0, best.x - pad) / mw;
         const by = Math.max(0, best.y - pad) / mh;
         const bw = Math.min(1 - bx, (pad * 2) / mw);
@@ -240,18 +240,18 @@ export class WatermarkBoxSelector {
     // Large tier (>= 768px): logoSize 96px, margin 64px from right and bottom
     // Standard tier (< 768px): logoSize 48px, margin 32px from right and bottom
     const isLarge = mw >= 768 && mh >= 768;
-    const logoSize = isLarge ? 96 : 48;
-    const marginR = isLarge ? 64 : 32;
-    const marginB = isLarge ? 64 : 32;
-    const pad = isLarge ? 14 : 10;
+    const logoSize = isLarge ? 68 : 42;
+    const marginR = isLarge ? 44 : 26;
+    const marginB = isLarge ? 44 : 26;
+    const pad = isLarge ? 8 : 6;
 
     const geminiBoxX = Math.max(0, mw - marginR - logoSize - pad) / mw;
     const geminiBoxY = Math.max(0, mh - marginB - logoSize - pad) / mh;
     const geminiBoxW = Math.min(1 - geminiBoxX, (logoSize + pad * 2) / mw);
     const geminiBoxH = Math.min(1 - geminiBoxY, (logoSize + pad * 2) / mh);
 
-    const effWRatio = wRatio !== null ? wRatio : (isPortrait ? 0.22 : 0.18);
-    const effHRatio = hRatio !== null ? hRatio : (isPortrait ? 0.22 : 0.18);
+    const effWRatio = wRatio !== null ? wRatio : (isPortrait ? 0.14 : 0.12);
+    const effHRatio = hRatio !== null ? hRatio : (isPortrait ? 0.14 : 0.12);
 
     let defaultGeminiBox = {
       x: +geminiBoxX.toFixed(4),
@@ -401,11 +401,9 @@ export class WatermarkBoxSelector {
     // 1. Check if user clicked the '×' delete badge on an existing box (reverse order for top-most)
     for (let i = this.boxes.length - 1; i >= 0; i--) {
       const b = this.boxes[i];
-      const delX = (b.x + b.w) * cw;
-      const delY = b.y * ch;
-      const minSide = Math.min(b.w * cw, b.h * ch);
-      const delRadius = Math.min(maxHit, Math.max(11, minSide * 0.35));
-      if (Math.hypot(px - delX, py - delY) <= delRadius) {
+      const delGeo = this._getDeleteButtonGeometry(b, cw, ch);
+      const delRadius = Math.max(delGeo.radius + 4, isTouch ? 18 : 11);
+      if (Math.hypot(px - delGeo.x, py - delGeo.y) <= delRadius) {
         if (this.selectedBox === b) this.selectedBox = null;
         this.boxes.splice(i, 1);
         this.render();
@@ -607,6 +605,21 @@ export class WatermarkBoxSelector {
     }
   }
 
+  _getDeleteButtonGeometry(b, cw, ch) {
+    const rx = b.x * cw;
+    const ry = b.y * ch;
+    const rw = b.w * cw;
+    const rh = b.h * ch;
+    const minSide = Math.min(rw, rh);
+    const radius = Math.max(6, Math.min(8, minSide * 0.26));
+    const offset = radius * 0.45;
+    return {
+      x: Math.min(cw - radius - 2, rx + rw + offset),
+      y: Math.max(radius + 2, ry - offset),
+      radius
+    };
+  }
+
   render() {
     const { width, height } = this.canvas;
     if (!width || !height) return;
@@ -620,20 +633,21 @@ export class WatermarkBoxSelector {
       const ry = b.y * height;
       const rw = b.w * width;
       const rh = b.h * height;
+      const minSide = Math.min(rw, rh);
 
       const isSelected = (b === this.selectedBox) || (!this.selectedBox && idx === this.boxes.length - 1 && !this.currentDraft);
       const isKeyframeActive = !b.id || this.mode !== 'keyframe' || (currentTime >= b.startTime && currentTime <= b.endTime);
-      const alpha = isKeyframeActive ? (isSelected ? 0.28 : 0.18) : 0.07;
-      const strokeColor = isKeyframeActive ? (isSelected ? '#34d399' : '#10b981') : 'rgba(16, 185, 129, 0.4)';
+      const alpha = isKeyframeActive ? (isSelected ? 0.12 : 0.07) : 0.04;
+      const strokeColor = isKeyframeActive ? (isSelected ? '#34d399' : '#10b981') : 'rgba(16, 185, 129, 0.45)';
 
-      // Translucent emerald fill
+      // Subtle translucent emerald fill so underlying watermark remains clearly visible
       this.ctx.fillStyle = `rgba(16, 185, 129, ${alpha})`;
       this.ctx.fillRect(rx, ry, rw, rh);
 
-      // High-contrast dashed neon border
+      // Crisp dashed border
       this.ctx.strokeStyle = strokeColor;
-      this.ctx.lineWidth = isSelected ? 2.5 : 2;
-      this.ctx.setLineDash(isSelected ? [8, 4] : [6, 3]);
+      this.ctx.lineWidth = isSelected ? 1.75 : 1.25;
+      this.ctx.setLineDash(isSelected ? [6, 3] : [4, 3]);
       this.ctx.strokeRect(rx, ry, rw, rh);
       this.ctx.setLineDash([]);
 
@@ -642,53 +656,60 @@ export class WatermarkBoxSelector {
         const tagText = b.trackTemplate
           ? `🎯 Track #${idx + 1}`
           : (b.label ? `${b.aiDetected ? '✨' : '🔍'} ${b.label}` : `ROI #${idx + 1}`);
-        this.ctx.font = 'bold 11px sans-serif';
-        const measuredW = Math.ceil(this.ctx.measureText(tagText).width) + 14;
-        const tagWidth = Math.max(70, Math.min(200, measuredW));
+        this.ctx.font = 'bold 10px sans-serif';
+        const measuredW = Math.ceil(this.ctx.measureText(tagText).width) + 10;
+        const tagWidth = Math.max(48, Math.min(Math.max(60, width - 8), measuredW));
+        const tagHeight = 16;
+        const delGeo = this._getDeleteButtonGeometry(b, width, height);
 
-        // Label pill at top-left
+        // Clamp label horizontally within canvas & avoid colliding with top-right delete button
+        const maxTagX = Math.max(2, width - tagWidth - 2);
+        let tagX = Math.max(2, Math.min(maxTagX, rx));
+        const tagY = ry >= tagHeight + 6 ? ry - tagHeight - 2 : Math.min(height - tagHeight - 2, ry + rh + 3);
+        if (Math.abs(tagY + tagHeight * 0.5 - delGeo.y) < tagHeight && tagX + tagWidth > delGeo.x - delGeo.radius - 3) {
+          tagX = Math.max(2, delGeo.x - delGeo.radius - 4 - tagWidth);
+        }
+
+        // Compact label pill
         this.ctx.fillStyle = isSelected ? '#34d399' : '#10b981';
-        this.ctx.fillRect(rx, Math.max(0, ry - 20), tagWidth, 20);
+        this.ctx.fillRect(tagX, tagY, tagWidth, tagHeight);
         this.ctx.fillStyle = '#0f172a';
-        this.ctx.fillText(tagText, rx + 6, Math.max(14, ry - 6));
+        this.ctx.fillText(tagText, tagX + 5, tagY + 11.5);
 
-        // Delete '×' button circle at top-right corner of the box
-        const delCenterX = rx + rw;
-        const delCenterY = ry;
+        // Sleek delete '×' button offset cleanly at outer top-right corner
         this.ctx.beginPath();
-        this.ctx.arc(delCenterX, delCenterY, 11, 0, Math.PI * 2);
+        this.ctx.arc(delGeo.x, delGeo.y, delGeo.radius, 0, Math.PI * 2);
         this.ctx.fillStyle = '#ef4444';
         this.ctx.fill();
         this.ctx.strokeStyle = '#ffffff';
-        this.ctx.lineWidth = 1.5;
+        this.ctx.lineWidth = 1.25;
         this.ctx.stroke();
 
         this.ctx.fillStyle = '#ffffff';
-        this.ctx.font = 'bold 13px sans-serif';
+        this.ctx.font = `bold ${Math.max(9, Math.round(delGeo.radius * 1.35))}px sans-serif`;
         this.ctx.textAlign = 'center';
         this.ctx.textBaseline = 'middle';
-        this.ctx.fillText('×', delCenterX, delCenterY);
+        this.ctx.fillText('×', delGeo.x, delGeo.y + 0.5);
         this.ctx.textAlign = 'start';
         this.ctx.textBaseline = 'alphabetic';
 
-        // 4 Corner Resize handles (white circular anchors with emerald stroke)
-        const handleRadius = 6;
+        // Sleek 4 Corner Resize handles proportional to box size
+        const handleRadius = Math.max(3, Math.min(4.5, minSide * 0.14));
         const cornerAnchors = [
-          [rx, ry],           // Top-Left
-          [rx + rw, ry],      // Top-Right (underneath delete button)
-          [rx, ry + rh],      // Bottom-Left
-          [rx + rw, ry + rh]  // Bottom-Right
+          [rx, ry],
+          [rx + rw, ry],
+          [rx, ry + rh],
+          [rx + rw, ry + rh]
         ];
 
         for (const [hx, hy] of cornerAnchors) {
-          // Skip drawing handle directly under delete button
-          if (hx === delCenterX && hy === delCenterY) continue;
+          if (Math.hypot(hx - delGeo.x, hy - delGeo.y) < delGeo.radius + 1) continue;
           this.ctx.beginPath();
           this.ctx.arc(hx, hy, handleRadius, 0, Math.PI * 2);
           this.ctx.fillStyle = '#ffffff';
           this.ctx.fill();
           this.ctx.strokeStyle = '#10b981';
-          this.ctx.lineWidth = 2;
+          this.ctx.lineWidth = 1.5;
           this.ctx.stroke();
         }
       }
