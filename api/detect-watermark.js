@@ -280,7 +280,7 @@ function buildDetectionPrompt(mediaType, frameCount) {
       : '',
     'Task: Locate ONLY overlaid watermarks or AI generator corner stamps placed on top of the visual media.',
     'Common examples to detect:',
-    '- Google Gemini / Imagen 4-point sparkle icon (✦) or "Imagen" / "Veo" text badge in a corner',
+    '- Google Gemini / Imagen 4-point sparkle icon (✦) or "Imagen" / "Veo" text badge in a corner (including faint, semi-transparent grey/white 4-point stars over furniture, phones, or shadows)',
     '- OpenAI Sora / ChatGPT watermark, Runway, Kling, Luma, Pika, Hailuo, Midjourney, Meta AI, Grok, Higgsfield',
     '- Social/editor overlays: TikTok logo + @handle, CapCut, Reels, YouTube Shorts, Canva, stock photo watermarks (Shutterstock, Getty, iStock, Adobe Stock, Freepik)',
     '- Corner "AI Generated" / "Made with AI" badges near outer frame edges/corners',

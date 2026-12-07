@@ -247,6 +247,45 @@ async function main() {
       sceneNoiseVideo.length === 1 && sceneNoiseVideo[0].label === 'Gemini',
       `Filtered interior/1-frame scene hallucinations, kept only persistent bottom-right Gemini (${sceneNoiseVideo.length} box)`
     );
+
+    // Regression: all-frame CV consensus keeps ONLY persistent bottom-right star and rejects left-corner desk edge
+    const vidFrames = [];
+    for (let f = 0; f < 6; f++) {
+      const vw = 512, vh = 512;
+      const vdata = new Uint8ClampedArray(vw * vh * 4);
+      for (let i = 0; i < vw * vh; i++) {
+        vdata[i * 4] = 175 + (f * 3);
+        vdata[i * 4 + 1] = 140;
+        vdata[i * 4 + 2] = 105;
+        vdata[i * 4 + 3] = 255;
+      }
+      // Fake bright diagonal desk/leg corner in bottom-left on frames 0..1
+      if (f < 2) {
+        for (let y = 435; y < 480; y++) {
+          for (let x = 25; x < 70; x++) {
+            const p = (y * vw + x) * 4;
+            vdata[p] = 230; vdata[p + 1] = 228; vdata[p + 2] = 225;
+          }
+        }
+      }
+      // Consistent faint translucent Gemini 4-point star in bottom-right across ALL frames
+      const sx = 472, sy = 472, sr = 14;
+      for (let y = sy - sr - 2; y <= sy + sr + 2; y++) {
+        for (let x = sx - sr - 2; x <= sx + sr + 2; x++) {
+          const d = Math.sqrt(Math.abs(x - sx) / sr) + Math.sqrt(Math.abs(y - sy) / sr);
+          if (d <= 1.0) {
+            const p = (y * vw + x) * 4;
+            vdata[p] = 222; vdata[p + 1] = 220; vdata[p + 2] = 218;
+          }
+        }
+      }
+      vidFrames.push({ timestamp: f * 0.8, imageData: { data: vdata, width: vw, height: vh } });
+    }
+    const cvVideoBoxes = AIWatermarkDetector.detectLocalCV('video', vidFrames);
+    check(
+      cvVideoBoxes.length === 1 && cvVideoBoxes[0].label === 'Bottom-Right Watermark' && cvVideoBoxes[0].w < 0.10,
+      `All-frame CV consensus selected ONLY bottom-right Gemini star (${cvVideoBoxes.length} box: ${cvVideoBoxes[0]?.label})`
+    );
   }
 
   // ── 2. Browser Integration Test with Mocked Gemini Vision Endpoint ──

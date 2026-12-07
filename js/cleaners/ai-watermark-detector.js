@@ -126,13 +126,13 @@ export class AIWatermarkDetector {
               const rawBoxes = Array.isArray(json.boxes) ? json.boxes : [];
               const boxes = this.tightenDetectedBoxes(rawBoxes, frames);
 
-              // Consensus fallback: rescue clear high-confidence stars/static video overlays ONLY if Vision found none
-              const rescuedLocal = localBoxes.filter((lb) => (lb.confidence || 0) >= 0.78);
+              // Consensus fallback: rescue ONLY the single strongest verified star/static video overlay if Vision missed it
+              const rescuedLocal = localBoxes.filter((lb) => (lb.confidence || 0) >= 0.74);
               if (boxes.length === 0 && rescuedLocal.length > 0) {
                 return {
                   source: 'gemini-ai',
                   model: json.model || cap.model,
-                  boxes: rescuedLocal.slice(0, 2)
+                  boxes: rescuedLocal.slice(0, 1)
                 };
               }
 
@@ -336,42 +336,97 @@ export class AIWatermarkDetector {
   }
 
   /**
-   * Upgraded local multi-corner + video temporal-persistence detector.
-   * Scans all 4 corners for sparkles/logos/text badges AND uses temporal persistence across video frames.
+   * Upgraded local multi-corner + all-frame video consensus detector.
+   * For videos, scans ALL sampled frames and selects only spatially consistent watermark(s)
+   * across frames so transient scene edges (furniture/phones/lights) are ignored.
    */
   static detectLocalCV(mediaType, frames) {
     if (!frames || frames.length === 0) return [];
-    const candidates = [];
+    const validFrames = frames.filter(f => f?.imageData && f.imageData.width >= 96 && f.imageData.height >= 96);
+    if (validFrames.length === 0) return [];
 
-    // 1. Video Temporal Persistence Detector (finds static overlaid logos/text in any corner/edge)
-    if (mediaType === 'video' && frames.length >= 2) {
-      const temporalBoxes = this._detectTemporalVideoWatermarks(frames);
-      candidates.push(...temporalBoxes);
+    // Single image: return only the top-ranked verified corner watermark
+    if (mediaType !== 'video' || validFrames.length <= 1) {
+      const { data, width, height } = validFrames[0].imageData;
+      return this._scanAllCorners(data, width, height).slice(0, 1);
     }
 
-    // 2. Multi-Corner Sparkle Detector across representative frames (early, mid, late for videos)
-    const cornerIndices = frames.length <= 1
-      ? [0]
-      : [...new Set([0, Math.floor(frames.length / 2), frames.length - 1])];
-    for (const fi of cornerIndices) {
-      const f = frames[fi];
-      if (f?.imageData) {
-        const { data, width, height } = f.imageData;
-        const cornerBoxes = this._scanAllCorners(data, width, height);
-        candidates.push(...cornerBoxes);
+    // Multi-frame video: scan EVERY sampled frame and require cross-frame spatial consensus
+    const allHits = [];
+    for (let fi = 0; fi < validFrames.length; fi++) {
+      const { data, width, height } = validFrames[fi].imageData;
+      const cornerBoxes = this._scanAllCorners(data, width, height);
+      for (const box of cornerBoxes) {
+        allHits.push({ ...box, frameIndex: fi });
       }
     }
 
-    // Deduplicate overlapping detections
-    const deduped = [];
-    for (const box of candidates.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))) {
-      const overlaps = deduped.some((existing) => this._boxIoU(existing, box) >= 0.25);
-      if (!overlaps) {
-        deduped.push(box);
+    const clusters = [];
+    for (const hit of allHits) {
+      const cx = hit.x + hit.w * 0.5;
+      const cy = hit.y + hit.h * 0.5;
+      const match = clusters.find((c) => {
+        const mcx = c.x + c.w * 0.5;
+        const mcy = c.y + c.h * 0.5;
+        return this._boxIoU(c, hit) >= 0.25 || Math.hypot(cx - mcx, cy - mcy) < 0.045;
+      });
+      if (match) {
+        match.frameIndices.add(hit.frameIndex);
+        match.members.push(hit);
+        match.maxScore = Math.max(match.maxScore, hit.rawScore || 0);
+        match.totalScore += (hit.rawScore || 0);
+      } else {
+        clusters.push({
+          ...hit,
+          frameIndices: new Set([hit.frameIndex]),
+          members: [hit],
+          maxScore: hit.rawScore || 0,
+          totalScore: hit.rawScore || 0
+        });
       }
     }
 
-    return deduped.slice(0, 4);
+    const minHits = Math.min(validFrames.length, Math.max(2, Math.ceil(validFrames.length * 0.35)));
+    const median = (arr) => {
+      const s = [...arr].sort((a, b) => a - b);
+      const m = Math.floor(s.length / 2);
+      return s.length % 2 ? s[m] : (s[m - 1] + s[m]) * 0.5;
+    };
+
+    const persistentStars = clusters
+      .filter((c) => c.frameIndices.size >= minHits)
+      .map((c) => {
+        const hitRatio = c.frameIndices.size / validFrames.length;
+        const isBottomRight = (c.x + c.w * 0.5) >= 0.72 && (c.y + c.h * 0.5) >= 0.72;
+        const avgScore = c.totalScore / c.members.length;
+        const consensusScore = avgScore * (0.6 + hitRatio * 0.8) * (isBottomRight ? 1.15 : 1.0);
+        const mx = +median(c.members.map(m => m.x)).toFixed(4);
+        const my = +median(c.members.map(m => m.y)).toFixed(4);
+        const mx2 = +median(c.members.map(m => m.x + m.w)).toFixed(4);
+        const my2 = +median(c.members.map(m => m.y + m.h)).toFixed(4);
+        return {
+          x: mx,
+          y: my,
+          w: +Math.max(0.01, mx2 - mx).toFixed(4),
+          h: +Math.max(0.01, my2 - my).toFixed(4),
+          label: c.label,
+          confidence: +Math.min(0.97, 0.58 + (avgScore / 130) * 0.5 + hitRatio * 0.28).toFixed(2),
+          aiDetected: false,
+          startTime: 0,
+          endTime: Infinity,
+          _consensusScore: consensusScore
+        };
+      })
+      .sort((a, b) => b._consensusScore - a._consensusScore);
+
+    if (persistentStars.length > 0) {
+      const { _consensusScore, ...winner } = persistentStars[0];
+      return [winner];
+    }
+
+    // Fallback to temporal static overlay only when no multi-frame corner star matched
+    const temporalBoxes = this._detectTemporalVideoWatermarks(validFrames);
+    return temporalBoxes.sort((a, b) => (b.confidence || 0) - (a.confidence || 0)).slice(0, 1);
   }
 
   /**
@@ -485,12 +540,13 @@ export class AIWatermarkDetector {
 
     const scanW = Math.max(64, Math.min(width, Math.round(width * 0.24)));
     const scanH = Math.max(64, Math.min(height, Math.round(height * 0.24)));
+    const maxCornerRadius = Math.max(16, Math.round(Math.min(width, height) * 0.042));
 
     const corners = [
-      { label: 'Bottom-Right Watermark', sx: width - scanW, sy: height - scanH },
-      { label: 'Bottom-Left Watermark', sx: 0, sy: height - scanH },
-      { label: 'Top-Right Watermark', sx: width - scanW, sy: 0 },
-      { label: 'Top-Left Watermark', sx: 0, sy: 0 }
+      { label: 'Bottom-Right Watermark', sx: width - scanW, sy: height - scanH, bonus: 1.12 },
+      { label: 'Bottom-Left Watermark', sx: 0, sy: height - scanH, bonus: 1.0 },
+      { label: 'Top-Right Watermark', sx: width - scanW, sy: 0, bonus: 1.0 },
+      { label: 'Top-Left Watermark', sx: 0, sy: 0, bonus: 1.0 }
     ];
 
     const results = [];
@@ -499,16 +555,18 @@ export class AIWatermarkDetector {
         minScore: 18.0,
         minContrast: 7.5,
         minTipContrast: 5.0,
-        maxRadius: width >= 768 && height >= 768 ? 44 : 26
+        maxRadius: maxCornerRadius
       });
       if (snap) {
+        const weightedScore = snap.score * c.bonus;
         results.push({
           x: +(snap.xPx / width).toFixed(4),
           y: +(snap.yPx / height).toFixed(4),
           w: +(snap.wPx / width).toFixed(4),
           h: +(snap.hPx / height).toFixed(4),
           label: c.label,
-          confidence: +Math.min(0.95, 0.58 + snap.score / 130).toFixed(2),
+          confidence: +Math.min(0.95, 0.58 + weightedScore / 130).toFixed(2),
+          rawScore: weightedScore,
           aiDetected: false,
           startTime: 0,
           endTime: Infinity
@@ -516,7 +574,7 @@ export class AIWatermarkDetector {
       }
     }
 
-    return results;
+    return results.sort((a, b) => (b.rawScore || 0) - (a.rawScore || 0));
   }
 
   /**
@@ -691,8 +749,16 @@ export class AIWatermarkDetector {
           ) * 0.25;
 
           const signedTipContrast = (avgTips - avgDiag) * sign;
+          const tipDiffs = [
+            (tipY1 - avgDiag) * sign,
+            (tipY2 - avgDiag) * sign,
+            (tipX1 - avgDiag) * sign,
+            (tipX2 - avgDiag) * sign
+          ];
+          const strongTips = tipDiffs.filter(d => d > 2.2).length;
+          const minTipDiff = Math.min(...tipDiffs);
           const asym = Math.max(Math.abs(tipX1 - tipX2), Math.abs(tipY1 - tipY2));
-          if (signedTipContrast > minTipContrast && asym < Math.max(24, absContrast * 2.2)) {
+          if (signedTipContrast > minTipContrast && strongTips >= 3 && minTipDiff > -8.0 && asym < Math.max(22, absContrast * 2.1)) {
             const score = (absContrast * 1.2 + signedTipContrast * 1.7) - asym * 0.55;
             if (score > bestScore && score > minScoreThreshold) {
               bestScore = score;
