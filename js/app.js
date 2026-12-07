@@ -865,21 +865,15 @@ class App {
       } else if (result.source === 'gemini-ai') {
         this.boxSelector.clearBoxes();
         this.updateRoiBoxCount([]);
-        this.updateRoiAiStatus('✓ AI found no visible watermark', 'empty');
-        if (!autoTriggered) {
-          this.showToast('AI confirmed no visible watermark in this media.', 'info');
-        }
+        this.updateRoiAiStatus('⚠️ AI found no watermark — draw box manually or Apply without box', 'waiting');
+        this.showToast('⚠️ AI could not detect a watermark — select manually or Apply without a box if none.', 'warning');
       } else {
-        this.updateRoiAiStatus('🔍 Local CV ready (draw/adjust box if needed)', 'empty');
-        if (!autoTriggered) {
-          this.showToast('No automatic corner watermark matched — adjust box manually.', 'info');
-        }
+        this.updateRoiAiStatus('⚠️ Auto-detect found none — adjust/draw box manually', 'waiting');
+        this.showToast('⚠️ No watermark auto-detected — drag/adjust box manually if needed.', 'warning');
       }
     } catch (err) {
-      this.updateRoiAiStatus('⚠️ Scan unavailable — adjust box manually', 'empty');
-      if (!autoTriggered) {
-        this.showToast('AI watermark scan failed; adjust box manually.', 'warning');
-      }
+      this.updateRoiAiStatus('⚠️ AI scan failed — draw/adjust box manually', 'waiting');
+      this.showToast('⚠️ AI watermark scan unavailable; adjust box manually.', 'warning');
     } finally {
       if (this._roiDetectRunId === runId) {
         this.setRoiDetectLoading(false);
@@ -969,17 +963,34 @@ class App {
     this.activeRoiItem.userEditedBoxes = true;
 
     this.renderItemRoiBadge(this.activeRoiItem, boxes, false);
+    this.renderManualPromptAlert(this.activeRoiItem, false);
 
     this.showToast(`Watermark box applied (${boxes.length} region${boxes.length === 1 ? '' : 's'})!`, 'success');
     this.closeRoiModal();
   }
 
-  renderItemRoiBadge(item, boxes = [], isAi = false) {
+  renderItemRoiBadge(item, boxes = [], isAi = false, state = 'auto') {
     const card = document.getElementById(`card-${item.id}`);
     if (!card) return;
     let badge = card.querySelector(`#roiBadge-${item.id}`);
     const tagsContainer = card.querySelector('.threat-tags-row');
+    const boxBtn = card.querySelector(`#boxSelectBtn-${item.id}`);
+
+    if (state === 'scanning') {
+      if (!badge && tagsContainer) {
+        badge = document.createElement('span');
+        badge.id = `roiBadge-${item.id}`;
+        tagsContainer.appendChild(badge);
+      }
+      if (badge) {
+        badge.className = 'badge-roi-scanning';
+        badge.innerHTML = '<span class="spinner-inline" aria-hidden="true"></span> Detecting watermark...';
+      }
+      return;
+    }
+
     if (boxes && boxes.length > 0) {
+      if (boxBtn) boxBtn.classList.remove('needs-manual');
       if (!badge && tagsContainer) {
         badge = document.createElement('span');
         badge.id = `roiBadge-${item.id}`;
@@ -991,9 +1002,66 @@ class App {
           ? `✨ AI Watermark (${boxes.length})`
           : `🎯 Custom Box (${boxes.length})`;
       }
-    } else if (badge) {
-      badge.remove();
+      return;
     }
+
+    if (state === 'missing') {
+      if (boxBtn) boxBtn.classList.add('needs-manual');
+      if (!badge && tagsContainer) {
+        badge = document.createElement('span');
+        badge.id = `roiBadge-${item.id}`;
+        tagsContainer.appendChild(badge);
+      }
+      if (badge) {
+        badge.className = 'badge-roi-missing';
+        badge.textContent = '⚠️ No Watermark Found (Manual?)';
+        badge.title = 'Click to manually select a watermark box';
+        badge.onclick = () => this.openRoiModal(item);
+      }
+      return;
+    }
+
+    if (boxBtn) boxBtn.classList.remove('needs-manual');
+    if (badge) badge.remove();
+  }
+
+  renderManualPromptAlert(item, show = false, reason = '') {
+    const card = document.getElementById(`card-${item.id}`);
+    if (!card) return;
+    const existing = card.querySelector(`#manualPrompt-${item.id}`);
+    if (!show || item.status === 'done') {
+      if (existing) existing.remove();
+      return;
+    }
+    const details = card.querySelector('.file-details');
+    if (!details) return;
+
+    const alertEl = existing || document.createElement('div');
+    alertEl.id = `manualPrompt-${item.id}`;
+    alertEl.className = 'manual-watermark-alert';
+    const msg = reason === 'error'
+      ? '⚠️ AI scan unavailable — select watermark manually or skip?'
+      : '⚠️ AI could not detect a watermark — select manually or skip?';
+    alertEl.innerHTML = `
+      <span>${msg}</span>
+      <div class="manual-watermark-actions">
+        <button type="button" class="btn-manual-choose" data-act="manual">🎯 Select Manually</button>
+        <button type="button" class="btn-skip-wm" data-act="skip">Clean Without Box</button>
+      </div>
+    `;
+    alertEl.querySelector('[data-act="manual"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.openRoiModal(item);
+    });
+    alertEl.querySelector('[data-act="skip"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      item.customBoxes = [];
+      item.userEditedBoxes = true;
+      this.renderItemRoiBadge(item, [], false, 'clear');
+      this.renderManualPromptAlert(item, false);
+      this.processSingleItem(item);
+    });
+    if (!existing) details.appendChild(alertEl);
   }
 
   scheduleAutoWatermarkDetect(item) {
@@ -1002,6 +1070,7 @@ class App {
   }
 
   async autoDetectItemWatermarks(item) {
+    this.renderItemRoiBadge(item, [], false, 'scanning');
     try {
       const res = await AIWatermarkDetector.detectForFile(item.file);
       item.aiWatermarkChecked = true;
@@ -1011,14 +1080,25 @@ class App {
 
       if (res.boxes && res.boxes.length > 0) {
         item.customBoxes = res.boxes;
-        this.renderItemRoiBadge(item, res.boxes, res.source === 'gemini-ai');
-      } else if (res.source === 'gemini-ai') {
-        item.customBoxes = [];
+        this.renderItemRoiBadge(item, res.boxes, res.source === 'gemini-ai', 'auto');
+        this.renderManualPromptAlert(item, false);
+      } else {
+        if (res.source === 'gemini-ai') {
+          item.customBoxes = [];
+        }
+        this.renderItemRoiBadge(item, [], false, 'missing');
+        this.renderManualPromptAlert(item, true, 'empty');
+        this.showToast(`⚠️ AI could not detect a watermark in "${item.file.name}". Select manually or clean without a box.`, 'warning');
       }
     } catch (err) {
       console.warn('Auto watermark detection skipped:', err);
       item.aiWatermarkChecked = true;
       item.aiDetectionSource = 'none';
+      if (!item.userEditedBoxes) {
+        this.renderItemRoiBadge(item, [], false, 'missing');
+        this.renderManualPromptAlert(item, true, 'error');
+        this.showToast(`⚠️ AI scan failed for "${item.file.name}". Open 🎯 Select Box to mark manually.`, 'warning');
+      }
     }
   }
 
@@ -1113,9 +1193,16 @@ class App {
       this.liveStatus.textContent = this.progressText.textContent;
     }
 
+    this.renderManualPromptAlert(item, false);
+
     try {
       let removeWatermarkEnabled = this.toggleWatermark ? this.toggleWatermark.checked : true;
       const cornerSetting = this.cornerPresetSelect ? this.cornerPresetSelect.value : 'bottom-right';
+
+      // Respect explicit "Clear Boxes / Clean Without Box" user choice
+      if (item.userEditedBoxes && (!item.customBoxes || item.customBoxes.length === 0)) {
+        removeWatermarkEnabled = false;
+      }
 
       // Ensure AI watermark detection finishes before scrubbing when in auto mode
       if (removeWatermarkEnabled && cornerSetting === 'bottom-right' && !item.userEditedBoxes) {

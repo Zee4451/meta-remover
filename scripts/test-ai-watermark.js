@@ -43,6 +43,7 @@ function startMockedAppServer(port = 3499) {
 
   let detectCalls = 0;
   let lastPayload = null;
+  let returnEmpty = false;
 
   const server = http.createServer(async (req, res) => {
     const parsed = new URL(req.url, `http://127.0.0.1:${port}`);
@@ -61,8 +62,8 @@ function startMockedAppServer(port = 3499) {
         const chunks = [];
         for await (const c of req) chunks.push(c);
         lastPayload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        // Simulate Gemini Vision detecting a top-left "Veo" watermark
-        const boxes = normalizeAndMergeDetections([
+        // Simulate Gemini Vision detecting a top-left "Veo" watermark (or none when testing empty alert flow)
+        const boxes = returnEmpty ? [] : normalizeAndMergeDetections([
           {
             frameIndex: 0,
             ymin: 20,
@@ -101,7 +102,8 @@ function startMockedAppServer(port = 3499) {
   return new Promise((resolve) => {
     server.listen(port, '127.0.0.1', () => resolve({
       server,
-      getStats: () => ({ detectCalls, lastPayload })
+      getStats: () => ({ detectCalls, lastPayload }),
+      setReturnEmpty: (val) => { returnEmpty = Boolean(val); }
     }));
   });
 }
@@ -294,7 +296,7 @@ async function main() {
 
   // ── 2. Browser Integration Test with Mocked Gemini Vision Endpoint ──
   console.log('\n[2] Testing browser UI automatic AI detection (image & video)...');
-  const { server, getStats } = await startMockedAppServer(3499);
+  const { server, getStats, setReturnEmpty } = await startMockedAppServer(3499);
   let browser;
   try {
     try {
@@ -405,6 +407,31 @@ async function main() {
       check(statsAfterVid.lastPayload?.mediaType === 'video', 'Sent mediaType="video" to /api/detect-watermark');
       check((statsAfterVid.lastPayload?.frames?.length || 0) >= 2, `Extracted multiple video keyframes (${statsAfterVid.lastPayload?.frames?.length}) for AI detection`);
     }
+
+    // Test empty detection alert & manual prompt choice
+    setReturnEmpty(true);
+    await page.click('#clearQueueBtn');
+    await page.waitForTimeout(150);
+    await page.click('#sampleSdBtn');
+    await page.waitForSelector('.manual-watermark-alert', { timeout: 8000 });
+    const alertState = await page.evaluate(() => ({
+      missingBadge: document.querySelector('.badge-roi-missing')?.textContent || '',
+      promptText: document.querySelector('.manual-watermark-alert')?.textContent || '',
+      hasManualBtn: Boolean(document.querySelector('.btn-manual-choose')),
+      hasSkipBtn: Boolean(document.querySelector('.btn-skip-wm'))
+    }));
+    check(
+      alertState.hasManualBtn && alertState.hasSkipBtn && /No Watermark Found/i.test(alertState.missingBadge),
+      `Card alerted user when AI found no watermark with Manual/Skip buttons ("${alertState.missingBadge.trim()}")`
+    );
+
+    await page.click('.btn-skip-wm');
+    await page.waitForSelector('.badge-threat-clean', { timeout: 8000 });
+    const skippedStatus = await page.evaluate(() => ({
+      pixels: window.ghostMetaApp.queue[0]?.result?.watermarkMetrics?.pixelsInpainted || 0,
+      method: window.ghostMetaApp.queue[0]?.result?.cleaningMethod
+    }));
+    check(skippedStatus.pixels === 0, `"Clean Without Box" cleaned metadata with 0 pixels touched (method=${skippedStatus.method})`);
   } finally {
     if (browser) await browser.close();
     server.close();
