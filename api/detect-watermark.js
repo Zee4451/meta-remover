@@ -168,6 +168,7 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
       match.confidence = Math.max(match.confidence, box.confidence);
       match.frameIndices.add(box.frameIndex);
       match.timestamps.push(box.timestamp);
+      match.members.push(box);
     } else {
       clusters.push({
         x: box.x,
@@ -177,7 +178,8 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
         label: box.label,
         confidence: box.confidence,
         frameIndices: new Set([box.frameIndex]),
-        timestamps: [box.timestamp]
+        timestamps: [box.timestamp],
+        members: [box]
       });
     }
   }
@@ -187,15 +189,28 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
   const sortedTimestamps = frames.map(f => Number(f.timestamp ?? 0)).sort((a, b) => a - b);
   return clusters
     .sort((a, b) => b.confidence - a.confidence)
-    .slice(0, 5)
+    .slice(0, 6)
     .map(c => {
-      const isStaticAcrossVideo = c.frameIndices.size >= 2 || clusters.length === 1;
+      const boxList = c.members || [c];
+      const median = (arr) => {
+        const s = [...arr].sort((x, y) => x - y);
+        const m = Math.floor(s.length / 2);
+        return s.length % 2 ? s[m] : (s[m - 1] + s[m]) * 0.5;
+      };
+      const mx1 = +median(boxList.map(b => b.x)).toFixed(4);
+      const my1 = +median(boxList.map(b => b.y)).toFixed(4);
+      const mx2 = +median(boxList.map(b => b.x + b.w)).toFixed(4);
+      const my2 = +median(boxList.map(b => b.y + b.h)).toFixed(4);
+      const mw = +Math.max(0.01, mx2 - mx1).toFixed(4);
+      const mh = +Math.max(0.01, my2 - my1).toFixed(4);
+
+      const isStaticAcrossVideo = c.frameIndices.size >= Math.max(2, Math.ceil(frames.length * 0.4)) || clusters.length === 1;
       if (isStaticAcrossVideo) {
         return {
-          x: c.x,
-          y: c.y,
-          w: c.w,
-          h: c.h,
+          x: mx1,
+          y: my1,
+          w: mw,
+          h: mh,
           label: c.label,
           confidence: c.confidence,
           aiDetected: true,
@@ -204,18 +219,21 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
         };
       }
 
-      const fIdx = [...c.frameIndices][0];
-      const ts = Number(frames[fIdx]?.timestamp ?? 0);
-      const prevTs = fIdx > 0 ? sortedTimestamps[fIdx - 1] : 0;
-      const nextTs = fIdx < sortedTimestamps.length - 1 ? sortedTimestamps[fIdx + 1] : Infinity;
-      const startTime = fIdx === 0 ? 0 : +((prevTs + ts) * 0.5).toFixed(2);
-      const endTime = nextTs === Infinity ? Infinity : +((ts + nextTs) * 0.5).toFixed(2);
+      const fIndices = [...c.frameIndices].sort((a, b) => a - b);
+      const firstIdx = fIndices[0];
+      const lastIdx = fIndices[fIndices.length - 1];
+      const firstTs = Number(frames[firstIdx]?.timestamp ?? 0);
+      const lastTs = Number(frames[lastIdx]?.timestamp ?? firstTs);
+      const prevTs = firstIdx > 0 ? sortedTimestamps[firstIdx - 1] : 0;
+      const nextTs = lastIdx < sortedTimestamps.length - 1 ? sortedTimestamps[lastIdx + 1] : Infinity;
+      const startTime = firstIdx === 0 ? 0 : +((prevTs + firstTs) * 0.5).toFixed(2);
+      const endTime = nextTs === Infinity ? Infinity : +((lastTs + nextTs) * 0.5).toFixed(2);
 
       return {
-        x: c.x,
-        y: c.y,
-        w: c.w,
-        h: c.h,
+        x: mx1,
+        y: my1,
+        w: mw,
+        h: mh,
         label: c.label,
         confidence: c.confidence,
         aiDetected: true,
@@ -228,7 +246,10 @@ export function normalizeAndMergeDetections(rawWatermarks, frames) {
 
 function buildDetectionPrompt(mediaType, frameCount) {
   return [
-    `You are a precision computer-vision watermark detector analyzing ${frameCount} ${mediaType === 'video' ? 'sampled video frame(s)' : 'image'} (frameIndex 0 to ${frameCount - 1}).`,
+    `You are a precision computer-vision watermark detector analyzing ${frameCount} ${mediaType === 'video' ? 'chronological video frames' : 'image'} (frameIndex 0 to ${frameCount - 1}).`,
+    mediaType === 'video'
+      ? 'VIDEO RULE: Inspect EVERY frame individually (0 through ' + (frameCount - 1) + ') because watermarks can jump between corners/positions across frames or briefly blend into bright/dark backgrounds.'
+      : '',
     'Task: Locate ONLY overlaid watermarks, AI provenance badges, creator logos, or text stamps placed on top of the visual media.',
     'Common examples to detect:',
     '- Google Gemini / Imagen 4-point sparkle icon (✦) or "Imagen" / "Veo" text badge',
@@ -346,7 +367,7 @@ export async function POST(request) {
     let rawFrames = [];
 
     if (Array.isArray(body?.frames) && body.frames.length > 0) {
-      rawFrames = body.frames.slice(0, 4);
+      rawFrames = body.frames.slice(0, 12);
     } else if (typeof body?.image === 'string' && body.image.trim()) {
       rawFrames = [{ data: body.image, mimeType: body.mimeType || 'image/jpeg', timestamp: 0 }];
     }

@@ -189,6 +189,51 @@ async function main() {
     );
   }
 
+  // Bi-directional light-theme check: dark translucent 4-point star on cream (#F4F2EE) background
+  {
+    const w = 512, h = 512;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      data[i * 4] = 244;
+      data[i * 4 + 1] = 242;
+      data[i * 4 + 2] = 238;
+      data[i * 4 + 3] = 255;
+    }
+    const cx = 474, cy = 474, starR = 14;
+    for (let y = cy - starR - 2; y <= cy + starR + 2; y++) {
+      for (let x = cx - starR - 2; x <= cx + starR + 2; x++) {
+        const d = Math.sqrt(Math.abs(x - cx) / starR) + Math.sqrt(Math.abs(y - cy) / starR);
+        if (d <= 1.0 && x >= 0 && x < w && y >= 0 && y < h) {
+          const p = (y * w + x) * 4;
+          data[p] = 148;
+          data[p + 1] = 146;
+          data[p + 2] = 144;
+        }
+      }
+    }
+    const localBoxes = AIWatermarkDetector.detectLocalCV('image', [{ imageData: { data, width: w, height: h } }]);
+    check(
+      localBoxes.length >= 1 && localBoxes[0].w < 0.10 && (localBoxes[0].x * w) <= (cx - 10),
+      `Detected dark 4-point star on light cream background tightly (${JSON.stringify(localBoxes[0])})`
+    );
+  }
+
+  // Multi-frame video median cluster bounds check (prevents 1 loose frame from bloating static box)
+  {
+    const frames = [{ timestamp: 0 }, { timestamp: 1 }, { timestamp: 2 }, { timestamp: 3 }, { timestamp: 4 }];
+    const mergedVideo = normalizeAndMergeDetections([
+      { frameIndex: 0, ymin: 880, xmin: 880, ymax: 940, xmax: 940, label: 'Gemini', confidence: 0.92 },
+      { frameIndex: 1, ymin: 882, xmin: 882, ymax: 942, xmax: 942, label: 'Gemini', confidence: 0.94 },
+      { frameIndex: 2, ymin: 800, xmin: 800, ymax: 960, xmax: 960, label: 'Gemini', confidence: 0.85 },
+      { frameIndex: 3, ymin: 881, xmin: 881, ymax: 941, xmax: 941, label: 'Gemini', confidence: 0.95 },
+      { frameIndex: 4, ymin: 879, xmin: 879, ymax: 939, xmax: 939, label: 'Gemini', confidence: 0.93 }
+    ], frames);
+    check(
+      mergedVideo.length === 1 && mergedVideo[0].w < 0.08 && mergedVideo[0].h < 0.08,
+      `Median multi-frame clustering resisted 1 noisy frame bloat (${mergedVideo[0]?.w}x${mergedVideo[0]?.h})`
+    );
+  }
+
   // ── 2. Browser Integration Test with Mocked Gemini Vision Endpoint ──
   console.log('\n[2] Testing browser UI automatic AI detection (image & video)...');
   const { server, getStats } = await startMockedAppServer(3499);
@@ -218,15 +263,15 @@ async function main() {
     check(statsAfterImg.lastPayload?.mediaType === 'image', 'Sent mediaType="image" with scaled JPEG frame');
 
     const aiBadgeText = await page.textContent('.badge-roi-ai');
-    check(aiBadgeText && aiBadgeText.includes('AI Watermark (1)'), `File card displays AI detection badge ("${aiBadgeText.trim()}")`);
+    check(aiBadgeText && /AI Watermark \(\d+\)/.test(aiBadgeText), `File card displays AI detection badge ("${aiBadgeText?.trim()}")`);
 
-    // Open ROI modal and verify the AI-detected top-left Veo box is automatically selected
+    // Open ROI modal and verify the AI-detected top-left Veo box + hybrid Gemini corner star are selected
     await page.click('.btn-roi-item');
     await page.waitForSelector('#roiModal.open');
     await page.waitForTimeout(250);
 
     const modalBoxes = await page.evaluate(() => window.ghostMetaApp.boxSelector.getBoxes());
-    check(modalBoxes.length === 1 && modalBoxes[0].label === 'Veo AI Watermark', `ROI modal automatically selected AI box: "${modalBoxes[0]?.label}"`);
+    check(modalBoxes.length >= 1 && modalBoxes.some(b => b.label === 'Veo AI Watermark'), `ROI modal automatically selected AI box: "${modalBoxes[0]?.label}" (total=${modalBoxes.length})`);
     check(modalBoxes[0].x < 0.05 && modalBoxes[0].y < 0.05, `AI box positioned at top-left where AI detected it (${modalBoxes[0].x}, ${modalBoxes[0].y})`);
 
     // Click AI Auto-Detect button explicitly inside modal

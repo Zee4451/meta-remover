@@ -96,15 +96,18 @@ export class AIWatermarkDetector {
 
   /**
    * Core pipeline given extracted canvas frames.
+   * Combines multi-frame Gemini Vision with pixel-level CV & temporal consensus for maximum accuracy.
    */
   static async detectFromFrames(mediaType, frames, options = {}) {
+    const localBoxes = this.detectLocalCV(mediaType, frames);
+
     if (!options.forceLocal) {
       const cap = await this.getCapability();
       if (cap.aiAvailable) {
         try {
           const payload = {
             mediaType,
-            frames: frames.map((f) => ({
+            frames: frames.slice(0, 12).map((f) => ({
               data: f.base64,
               mimeType: 'image/jpeg',
               timestamp: f.timestamp
@@ -114,7 +117,7 @@ export class AIWatermarkDetector {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
-            signal: AbortSignal.timeout(20000)
+            signal: AbortSignal.timeout(25000)
           });
 
           if (res.ok) {
@@ -122,6 +125,26 @@ export class AIWatermarkDetector {
             if (json.ok && json.aiAvailable) {
               const rawBoxes = Array.isArray(json.boxes) ? json.boxes : [];
               const boxes = this.tightenDetectedBoxes(rawBoxes, frames);
+
+              // Consensus fallback: rescue clear high-confidence stars/static video overlays if Vision missed them
+              const rescuedLocal = localBoxes.filter((lb) => (lb.confidence || 0) >= 0.78);
+              if (boxes.length === 0 && rescuedLocal.length > 0) {
+                return {
+                  source: 'gemini-ai',
+                  model: json.model || cap.model,
+                  boxes: rescuedLocal.slice(0, 3)
+                };
+              }
+
+              // Merge non-overlapping high-confidence corner star if Gemini caught only part of the media
+              for (const lb of localBoxes) {
+                if ((lb.confidence || 0) < 0.84) continue;
+                const overlaps = boxes.some((b) => this._boxIoU(b, lb) >= 0.15);
+                if (!overlaps && boxes.length < 6) {
+                  boxes.push(lb);
+                }
+              }
+
               return {
                 source: 'gemini-ai',
                 model: json.model || cap.model,
@@ -135,13 +158,22 @@ export class AIWatermarkDetector {
       }
     }
 
-    // Fallback: Upgraded local multi-corner & video temporal persistence CV
-    const boxes = this.detectLocalCV(mediaType, frames);
     return {
       source: 'local-cv',
       model: null,
-      boxes
+      boxes: localBoxes
     };
+  }
+
+  static _boxIoU(a, b) {
+    const x1 = Math.max(a.x, b.x);
+    const y1 = Math.max(a.y, b.y);
+    const x2 = Math.min(a.x + a.w, b.x + b.w);
+    const y2 = Math.min(a.y + a.h, b.y + b.h);
+    const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+    if (inter <= 0) return 0;
+    const union = a.w * a.h + b.w * b.h - inter;
+    return union > 0 ? inter / union : 0;
   }
 
   /**
@@ -221,7 +253,8 @@ export class AIWatermarkDetector {
   }
 
   /**
-   * Seek and capture up to 3 frames from a loaded <video> element, restoring its original currentTime.
+   * Seek and capture dense chronological keyframes across the video (up to 10 frames)
+   * so static and moving watermarks are caught reliably across the entire timeline.
    */
   static async extractVideoFramesFromElement(video) {
     const vw = video.videoWidth || 0;
@@ -233,9 +266,17 @@ export class AIWatermarkDetector {
     const wasPaused = video.paused;
     if (!wasPaused) video.pause();
 
-    const sampleTimes = dur > 0.6
-      ? [+(dur * 0.12).toFixed(2), +(dur * 0.5).toFixed(2), +(dur * 0.85).toFixed(2)]
-      : [0];
+    let sampleTimes = [0];
+    if (dur > 0.4) {
+      const count = dur <= 2.0 ? 5 : (dur <= 5.0 ? 7 : (dur <= 12.0 ? 9 : 10));
+      const minT = Math.min(0.15, dur * 0.04);
+      const maxT = Math.max(minT, dur * 0.95);
+      sampleTimes = [];
+      for (let i = 0; i < count; i++) {
+        const frac = count > 1 ? i / (count - 1) : 0;
+        sampleTimes.push(+(minT + (maxT - minT) * frac).toFixed(2));
+      }
+    }
 
     const frames = [];
     for (const t of sampleTimes) {
@@ -249,16 +290,16 @@ export class AIWatermarkDetector {
             video.removeEventListener('seeked', finish);
             res();
           };
-          const seekTimer = setTimeout(finish, 1500);
+          const seekTimer = setTimeout(finish, 1200);
           video.addEventListener('seeked', finish, { once: true });
           try {
-            video.currentTime = Math.min(dur - 0.05, Math.max(0, t));
+            video.currentTime = Math.min(dur - 0.04, Math.max(0, t));
           } catch {
             finish();
           }
         });
       }
-      const captured = this.captureElementFrames(video, [t]);
+      const captured = this.captureElementFrames(video, [t], { maxDim: 768, quality: 0.80 });
       if (captured.length > 0) frames.push(captured[0]);
     }
 
@@ -273,14 +314,13 @@ export class AIWatermarkDetector {
   }
 
   /**
-   * Render an <img> or <video> into a scaled canvas (max 1024px) and return base64 JPEG + ImageData.
+   * Render an <img> or <video> into a scaled canvas and return base64 JPEG + ImageData.
    */
-  static captureElementFrames(mediaEl, timestamps = [0]) {
+  static captureElementFrames(mediaEl, timestamps = [0], { maxDim = 1024, quality = 0.86 } = {}) {
     const natW = mediaEl.videoWidth || mediaEl.naturalWidth || 0;
     const natH = mediaEl.videoHeight || mediaEl.naturalHeight || 0;
     if (natW < 32 || natH < 32) return [];
 
-    const maxDim = 1024;
     const scale = Math.min(1, maxDim / Math.max(natW, natH));
     const w = Math.max(32, Math.round(natW * scale));
     const h = Math.max(32, Math.round(natH * scale));
@@ -291,7 +331,7 @@ export class AIWatermarkDetector {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(mediaEl, 0, 0, w, h);
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
     const base64 = dataUrl.split(',')[1] || '';
     const imageData = ctx.getImageData(0, 0, w, h);
 
@@ -318,26 +358,23 @@ export class AIWatermarkDetector {
       candidates.push(...temporalBoxes);
     }
 
-    // 2. Multi-Corner Sparkle & High-Contrast Overlay Detector on first representative frame
-    const frame = frames[0];
-    if (frame?.imageData) {
-      const { data, width, height } = frame.imageData;
-      const cornerBoxes = this._scanAllCorners(data, width, height);
-      candidates.push(...cornerBoxes);
+    // 2. Multi-Corner Sparkle Detector across representative frames (early, mid, late for videos)
+    const cornerIndices = frames.length <= 1
+      ? [0]
+      : [...new Set([0, Math.floor(frames.length / 2), frames.length - 1])];
+    for (const fi of cornerIndices) {
+      const f = frames[fi];
+      if (f?.imageData) {
+        const { data, width, height } = f.imageData;
+        const cornerBoxes = this._scanAllCorners(data, width, height);
+        candidates.push(...cornerBoxes);
+      }
     }
 
     // Deduplicate overlapping detections
     const deduped = [];
     for (const box of candidates.sort((a, b) => (b.confidence || 0) - (a.confidence || 0))) {
-      const overlaps = deduped.some((existing) => {
-        const x1 = Math.max(existing.x, box.x);
-        const y1 = Math.max(existing.y, box.y);
-        const x2 = Math.min(existing.x + existing.w, box.x + box.w);
-        const y2 = Math.min(existing.y + existing.h, box.y + box.h);
-        const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
-        const union = existing.w * existing.h + box.w * box.h - inter;
-        return union > 0 && inter / union >= 0.25;
-      });
+      const overlaps = deduped.some((existing) => this._boxIoU(existing, box) >= 0.25);
       if (!overlaps) {
         deduped.push(box);
       }
@@ -401,8 +438,9 @@ export class AIWatermarkDetector {
           const edge = Math.abs(lum - lumR) + Math.abs(lum - lumD);
           if (edge < 24) continue;
 
-          // Check temporal consistency across all sampled frames
-          let maxTempDiff = 0;
+          // Check temporal persistence across at least 65% of sampled frames (handles brief flashes/compression)
+          let staticMatchCount = 0;
+          const totalOtherFrames = sameSizeFrames.length - 1;
           for (let f = 1; f < sameSizeFrames.length; f++) {
             const df = sameSizeFrames[f].imageData.data;
             const diff = (
@@ -410,10 +448,10 @@ export class AIWatermarkDetector {
               Math.abs(d0[p + 1] - df[p + 1]) +
               Math.abs(d0[p + 2] - df[p + 2])
             ) / 3;
-            if (diff > maxTempDiff) maxTempDiff = diff;
+            if (diff < 12) staticMatchCount++;
           }
 
-          if (maxTempDiff < 10) {
+          if (totalOtherFrames > 0 && (staticMatchCount / totalOtherFrames) >= 0.65) {
             staticEdgeCount++;
             if (x < minX) minX = x;
             if (y < minY) minY = y;
@@ -449,7 +487,7 @@ export class AIWatermarkDetector {
   }
 
   /**
-   * Scan all 4 corners for 4-point Gemini/Imagen stars and sharp neutral text/badge overlays.
+   * Scan all 4 corners for bright OR dark 4-point Gemini/Imagen sparkles using the unified star snap detector.
    */
   static _scanAllCorners(data, width, height) {
     if (width < 96 || height < 96) return [];
@@ -465,99 +503,21 @@ export class AIWatermarkDetector {
     ];
 
     const results = [];
-
     for (const c of corners) {
-      const total = scanW * scanH;
-      const lum = new Float32Array(total);
-      const sat = new Float32Array(total);
-      for (let y = 0; y < scanH; y++) {
-        for (let x = 0; x < scanW; x++) {
-          const p = ((c.sy + y) * width + (c.sx + x)) * 4;
-          const r = data[p], g = data[p + 1], b = data[p + 2];
-          const idx = y * scanW + x;
-          lum[idx] = 0.299 * r + 0.587 * g + 0.114 * b;
-          sat[idx] = Math.max(r, g, b) - Math.min(r, g, b);
-        }
-      }
-
-      const isLarge = width >= 768 && height >= 768;
-      const testRadii = isLarge ? [20, 28, 36, 44] : [12, 16, 22];
-      let bestScore = 0;
-      let best = null;
-
-      for (const R of testRadii) {
-        const outerR = Math.round(R * 1.45);
-        const margin = outerR + 2;
-        if (scanW <= margin * 2 || scanH <= margin * 2) continue;
-
-        for (let y = margin; y < scanH - margin; y += 3) {
-          for (let x = margin; x < scanW - margin; x += 3) {
-            if (sat[y * scanW + x] > 45) continue;
-
-            let inSum = 0, inCnt = 0, inSat = 0;
-            let outSum = 0, outCnt = 0;
-
-            for (let dy = -outerR; dy <= outerR; dy += 2) {
-              for (let dx = -outerR; dx <= outerR; dx += 2) {
-                const nx = Math.abs(dx) / R;
-                const ny = Math.abs(dy) / R;
-                const norm = Math.sqrt(nx) + Math.sqrt(ny);
-                const idx = (y + dy) * scanW + (x + dx);
-                if (norm <= 1.0) {
-                  inSum += lum[idx];
-                  inSat += sat[idx];
-                  inCnt++;
-                } else if (nx * nx + ny * ny <= 1.6) {
-                  outSum += lum[idx];
-                  outCnt++;
-                }
-              }
-            }
-
-            if (inCnt < 6 || outCnt < 8) continue;
-            const contrast = (inSum / inCnt) - (outSum / outCnt);
-            const meanSat = inSat / inCnt;
-            if (contrast > 8 && meanSat <= 40) {
-              const tipY1 = lum[(y - R) * scanW + x];
-              const tipY2 = lum[(y + R) * scanW + x];
-              const tipX1 = lum[y * scanW + (x - R)];
-              const tipX2 = lum[y * scanW + (x + R)];
-              const avgTips = (tipY1 + tipY2 + tipX1 + tipX2) * 0.25;
-              const diagD = Math.round(R * 0.65);
-              const avgDiag = (
-                lum[(y - diagD) * scanW + (x - diagD)] +
-                lum[(y - diagD) * scanW + (x + diagD)] +
-                lum[(y + diagD) * scanW + (x - diagD)] +
-                lum[(y + diagD) * scanW + (x + diagD)]
-              ) * 0.25;
-
-              const tipContrast = avgTips - avgDiag;
-              const asym = Math.max(Math.abs(tipX1 - tipX2), Math.abs(tipY1 - tipY2));
-              if (tipContrast > 5 && asym < 32) {
-                const score = (contrast * 1.3 + tipContrast * 1.6) - asym * 0.6;
-                if (score > bestScore && score > 16) {
-                  bestScore = score;
-                  best = { x: c.sx + x, y: c.sy + y, r: R };
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (best) {
-        const pad = best.r + Math.max(4, Math.round(best.r * 0.18));
-        const bx = Math.max(0, best.x - pad) / width;
-        const by = Math.max(0, best.y - pad) / height;
-        const bw = Math.min(1 - bx, (pad * 2) / width);
-        const bh = Math.min(1 - by, (pad * 2) / height);
+      const snap = this._snapBoxTo4PointStar(data, width, height, c.sx, c.sy, scanW, scanH, {
+        minScore: 18.0,
+        minContrast: 7.5,
+        minTipContrast: 5.0,
+        maxRadius: width >= 768 && height >= 768 ? 44 : 26
+      });
+      if (snap) {
         results.push({
-          x: +bx.toFixed(4),
-          y: +by.toFixed(4),
-          w: +bw.toFixed(4),
-          h: +bh.toFixed(4),
+          x: +(snap.xPx / width).toFixed(4),
+          y: +(snap.yPx / height).toFixed(4),
+          w: +(snap.wPx / width).toFixed(4),
+          h: +(snap.hPx / height).toFixed(4),
           label: c.label,
-          confidence: +Math.min(0.95, 0.55 + bestScore / 150).toFixed(2),
+          confidence: +Math.min(0.95, 0.58 + snap.score / 130).toFixed(2),
           aiDetected: false,
           startTime: 0,
           endTime: Infinity
@@ -570,50 +530,73 @@ export class AIWatermarkDetector {
 
   /**
    * Refine coarse AI-detected bounding boxes so they tightly hug the actual visible watermark glyph/sparkle
-   * instead of covering large empty margins or nearby scene elements.
+   * across any matching video frames instead of covering empty margins or nearby scene elements.
    */
   static tightenDetectedBoxes(boxes, frames) {
     if (!Array.isArray(boxes) || boxes.length === 0) return [];
-    const imgData = frames?.[0]?.imageData;
-    if (!imgData || imgData.width < 96 || imgData.height < 96) return boxes;
-
-    const { data, width, height } = imgData;
+    const validFrames = (frames || []).filter(f => f?.imageData && f.imageData.width >= 96 && f.imageData.height >= 96);
+    if (validFrames.length === 0) return boxes;
 
     return boxes.map((box) => {
-      const rw = Math.round((box.w || 0) * width);
-      const rh = Math.round((box.h || 0) * height);
+      const bStart = box.startTime ?? 0;
+      const bEnd = box.endTime ?? Infinity;
+      const windowFrames = validFrames.filter(f => (f.timestamp ?? 0) >= bStart && (f.timestamp ?? 0) <= bEnd);
+      const pool = windowFrames.length > 0 ? windowFrames : validFrames;
+      const sampleFrames = pool.length <= 3
+        ? pool
+        : [pool[0], pool[Math.floor(pool.length / 2)], pool[pool.length - 1]];
+
+      const ref = sampleFrames[0].imageData;
+      const rw = Math.round((box.w || 0) * ref.width);
+      const rh = Math.round((box.h || 0) * ref.height);
       if (rw < 18 || rh < 18) return box;
 
+      const labelStr = String(box.label || '');
+      const isCompact = rw <= ref.width * 0.30 && rh <= ref.height * 0.30;
+      const mayBeStar = isCompact || /gemini|sparkle|star|imagen/i.test(labelStr);
+
+      if (mayBeStar) {
+        let bestSnap = null;
+        let bestImgW = ref.width;
+        let bestImgH = ref.height;
+        for (const f of sampleFrames) {
+          const { data, width, height } = f.imageData;
+          const rx = Math.max(0, Math.round((box.x || 0) * width));
+          const ry = Math.max(0, Math.round((box.y || 0) * height));
+          const cw = Math.min(width - rx, Math.round((box.w || 0) * width));
+          const ch = Math.min(height - ry, Math.round((box.h || 0) * height));
+          if (cw < 18 || ch < 18) continue;
+
+          const starSnap = this._snapBoxTo4PointStar(data, width, height, rx, ry, cw, ch);
+          if (starSnap && (!bestSnap || starSnap.score > bestSnap.score)) {
+            const origArea = cw * ch;
+            const tightArea = starSnap.wPx * starSnap.hPx;
+            if (tightArea > 0 && tightArea < origArea * 0.85) {
+              bestSnap = starSnap;
+              bestImgW = width;
+              bestImgH = height;
+            }
+          }
+        }
+        if (bestSnap) {
+          return {
+            ...box,
+            x: +(bestSnap.xPx / bestImgW).toFixed(4),
+            y: +(bestSnap.yPx / bestImgH).toFixed(4),
+            w: +(bestSnap.wPx / bestImgW).toFixed(4),
+            h: +(bestSnap.hPx / bestImgH).toFixed(4)
+          };
+        }
+      }
+
+      // Trim excess blank padding inside oversized non-star boxes using primary matching frame
+      const { data, width, height } = ref;
       const rx = Math.max(0, Math.round((box.x || 0) * width));
       const ry = Math.max(0, Math.round((box.y || 0) * height));
       const clampedW = Math.min(width - rx, rw);
       const clampedH = Math.min(height - ry, rh);
-      if (clampedW < 18 || clampedH < 18) return box;
-
-      const labelStr = String(box.label || '');
-      const isCompact = clampedW <= width * 0.30 && clampedH <= height * 0.30;
-      const mayBeStar = isCompact || /gemini|sparkle|star|imagen/i.test(labelStr);
-
-      if (mayBeStar) {
-        const starSnap = this._snapBoxTo4PointStar(data, width, height, rx, ry, clampedW, clampedH);
-        if (starSnap) {
-          const origArea = clampedW * clampedH;
-          const tightArea = starSnap.wPx * starSnap.hPx;
-          if (tightArea > 0 && tightArea < origArea * 0.85) {
-            return {
-              ...box,
-              x: +(starSnap.xPx / width).toFixed(4),
-              y: +(starSnap.yPx / height).toFixed(4),
-              w: +(starSnap.wPx / width).toFixed(4),
-              h: +(starSnap.hPx / height).toFixed(4)
-            };
-          }
-        }
-      }
-
-      // Trim excess blank padding inside oversized non-star boxes
       const isOversized = (clampedW * clampedH) / (width * height) > 0.008 || (clampedW > 56 && clampedH > 56);
-      if (isOversized) {
+      if (isOversized && clampedW >= 28 && clampedH >= 28) {
         const trimmed = this._trimQuietMargins(data, width, height, rx, ry, clampedW, clampedH);
         if (trimmed) {
           return {
@@ -631,9 +614,14 @@ export class AIWatermarkDetector {
   }
 
   /**
-   * Find a bright or dark 4-point sparkle watermark inside the coarse AI ROI and measure its tight bounds.
+   * Find a bright or dark 4-point sparkle watermark inside an ROI and measure its tight bounds.
    */
-  static _snapBoxTo4PointStar(data, imgW, imgH, rx, ry, rw, rh) {
+  static _snapBoxTo4PointStar(data, imgW, imgH, rx, ry, rw, rh, opts = {}) {
+    const minScoreThreshold = opts.minScore ?? 13.5;
+    const minContrast = opts.minContrast ?? 5.5;
+    const minTipContrast = opts.minTipContrast ?? 4.2;
+    const maxRadiusLimit = opts.maxRadius ?? 44;
+
     const padSearch = 4;
     const sx = Math.max(0, rx - padSearch);
     const sy = Math.max(0, ry - padSearch);
@@ -656,7 +644,7 @@ export class AIWatermarkDetector {
     }
 
     const minR = Math.max(5, Math.round(minSide * 0.09));
-    const maxR = Math.min(44, Math.round(minSide * 0.45));
+    const maxR = Math.min(maxRadiusLimit, Math.round(minSide * 0.45));
     const testRadii = [];
     for (let r = minR; r <= maxR; r += (r < 16 ? 2 : 4)) testRadii.push(r);
     if (testRadii.length === 0) return null;
@@ -694,7 +682,7 @@ export class AIWatermarkDetector {
 
           const contrast = (inSum / inCnt) - (outSum / outCnt);
           const absContrast = Math.abs(contrast);
-          if (absContrast < 5.5) continue;
+          if (absContrast < minContrast) continue;
 
           const sign = contrast >= 0 ? 1 : -1;
           const tipY1 = lum[(y - R) * sw + x];
@@ -713,9 +701,9 @@ export class AIWatermarkDetector {
 
           const signedTipContrast = (avgTips - avgDiag) * sign;
           const asym = Math.max(Math.abs(tipX1 - tipX2), Math.abs(tipY1 - tipY2));
-          if (signedTipContrast > 4.2 && asym < Math.max(24, absContrast * 2.2)) {
+          if (signedTipContrast > minTipContrast && asym < Math.max(24, absContrast * 2.2)) {
             const score = (absContrast * 1.2 + signedTipContrast * 1.7) - asym * 0.55;
-            if (score > bestScore && score > 13.5) {
+            if (score > bestScore && score > minScoreThreshold) {
               bestScore = score;
               best = { lx: x, ly: y, r: R, sign, outBg: outSum / outCnt };
             }
@@ -755,7 +743,7 @@ export class AIWatermarkDetector {
     const yPx = Math.max(0, cy - halfSpan);
     const wPx = Math.max(14, Math.min(imgW - xPx, halfSpan * 2));
     const hPx = Math.max(14, Math.min(imgH - yPx, halfSpan * 2));
-    return { xPx, yPx, wPx, hPx };
+    return { xPx, yPx, wPx, hPx, score: bestScore };
   }
 
   /**

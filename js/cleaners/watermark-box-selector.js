@@ -134,97 +134,41 @@ export class WatermarkBoxSelector {
   }
 
   // Quick Corner Presets (Gemini, Veo, Pika, Runway, etc.)
-  // Attempts dynamic 4-point star watermark auto-detection; falls back to official Imagen/Gemini formula
+  // Uses shared bi-directional 4-point star detector on the bottom-right quadrant for exact tip snapping
   autoDetectWatermarkBox() {
     try {
       const mw = this.media?.naturalWidth || this.media?.videoWidth;
       const mh = this.media?.naturalHeight || this.media?.videoHeight;
       if (!mw || !mh || mw < 120 || mh < 120) return null;
 
-      // Extract bottom-right 28% quadrant to offscreen canvas
-      const scanW = Math.max(80, Math.min(mw, Math.round(mw * 0.28)));
-      const scanH = Math.max(80, Math.min(mh, Math.round(mh * 0.28)));
-      const scanX = mw - scanW;
-      const scanY = mh - scanH;
+      // Extract bottom-right 28% quadrant to an offscreen canvas (capped for instant UI feedback)
+      const qX = Math.max(0, Math.round(mw * 0.72));
+      const qY = Math.max(0, Math.round(mh * 0.72));
+      const qW = mw - qX;
+      const qH = mh - qY;
+      const scale = Math.min(1, 320 / Math.max(qW, qH));
+      const cw = Math.max(48, Math.round(qW * scale));
+      const ch = Math.max(48, Math.round(qH * scale));
 
       const c = document.createElement('canvas');
-      c.width = scanW;
-      c.height = scanH;
+      c.width = cw;
+      c.height = ch;
       const ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(this.media, scanX, scanY, scanW, scanH, 0, 0, scanW, scanH);
+      ctx.drawImage(this.media, qX, qY, qW, qH, 0, 0, cw, ch);
 
-      const imgData = ctx.getImageData(0, 0, scanW, scanH);
-      const data = imgData.data;
+      const { data } = ctx.getImageData(0, 0, cw, ch);
+      const snap = AIWatermarkDetector._snapBoxTo4PointStar(data, cw, ch, 0, 0, cw, ch, {
+        minScore: 13.5,
+        minContrast: 5.5,
+        minTipContrast: 4.2,
+        maxRadius: 48
+      });
 
-      const total = scanW * scanH;
-      const lum = new Float32Array(total);
-      for (let i = 0, p = 0; i < total; i++, p += 4) {
-        lum[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
-      }
-
-      const isLarge = mw >= 768 && mh >= 768;
-      const testRadii = isLarge ? [24, 32, 40, 48] : [14, 18, 22, 26];
-      let bestScore = 0;
-      let best = null;
-
-      for (const R of testRadii) {
-        const p = 0.65;
-        const outerR = Math.round(R * 1.5);
-        const inOff = [], outOff = [];
-        for (let dy = -outerR; dy <= outerR; dy++) {
-          for (let dx = -outerR; dx <= outerR; dx++) {
-            const norm = Math.pow(Math.abs(dx) / R, p) + Math.pow(Math.abs(dy) / R, p);
-            if (norm <= 1.0) inOff.push({ dx, dy });
-            else if (norm <= 1.45 && (dx * dx + dy * dy) <= outerR * outerR) outOff.push({ dx, dy });
-          }
-        }
-        if (!inOff.length || !outOff.length) continue;
-
-        const margin = outerR + 2;
-        for (let y = margin; y < scanH - margin; y += 3) {
-          for (let x = margin; x < scanW - margin; x += 3) {
-            let inSum = 0;
-            for (let i = 0; i < inOff.length; i++) inSum += lum[(y + inOff[i].dy) * scanW + (x + inOff[i].dx)];
-            let outSum = 0;
-            for (let i = 0; i < outOff.length; i++) outSum += lum[(y + outOff[i].dy) * scanW + (x + outOff[i].dx)];
-
-            const contrast = (inSum / inOff.length) - (outSum / outOff.length);
-            if (contrast > 5.0) {
-              const tipY1 = lum[(y - R) * scanW + x];
-              const tipY2 = lum[(y + R) * scanW + x];
-              const tipX1 = lum[y * scanW + (x - R)];
-              const tipX2 = lum[y * scanW + (x + R)];
-              const avgTips = (tipY1 + tipY2 + tipX1 + tipX2) * 0.25;
-
-              const diagD = Math.round(R * 0.65);
-              const avgDiag = (
-                lum[(y - diagD) * scanW + (x - diagD)] +
-                lum[(y - diagD) * scanW + (x + diagD)] +
-                lum[(y + diagD) * scanW + (x - diagD)] +
-                lum[(y + diagD) * scanW + (x + diagD)]
-              ) * 0.25;
-
-              const tipContrast = avgTips - avgDiag;
-              const asym = Math.max(Math.abs(tipX1 - tipX2), Math.abs(tipY1 - tipY2));
-
-              if (tipContrast > 4.5 && asym < 28.0) {
-                const score = (contrast * 1.5 + tipContrast * 1.5) - asym * 0.8;
-                if (score > bestScore && score > 10.0) {
-                  bestScore = score;
-                  best = { x: scanX + x, y: scanY + y, r: R };
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (best) {
-        const pad = best.r + Math.max(4, Math.round(best.r * 0.18));
-        const bx = Math.max(0, best.x - pad) / mw;
-        const by = Math.max(0, best.y - pad) / mh;
-        const bw = Math.min(1 - bx, (pad * 2) / mw);
-        const bh = Math.min(1 - by, (pad * 2) / mh);
+      if (snap) {
+        const bx = (qX + (snap.xPx / cw) * qW) / mw;
+        const by = (qY + (snap.yPx / ch) * qH) / mh;
+        const bw = Math.min(1 - bx, ((snap.wPx / cw) * qW) / mw);
+        const bh = Math.min(1 - by, ((snap.hPx / ch) * qH) / mh);
         return { x: +bx.toFixed(4), y: +by.toFixed(4), w: +bw.toFixed(4), h: +bh.toFixed(4) };
       }
     } catch (_) { }
@@ -402,8 +346,11 @@ export class WatermarkBoxSelector {
     for (let i = this.boxes.length - 1; i >= 0; i--) {
       const b = this.boxes[i];
       const delGeo = this._getDeleteButtonGeometry(b, cw, ch);
-      const delRadius = Math.max(delGeo.radius + 4, isTouch ? 18 : 11);
-      if (Math.hypot(px - delGeo.x, py - delGeo.y) <= delRadius) {
+      const delRadius = Math.max(delGeo.radius + 3, isTouch ? 16 : 11);
+      const distToDelete = Math.hypot(px - delGeo.x, py - delGeo.y);
+      const insideBox = pt.x >= b.x && pt.x <= (b.x + b.w) && pt.y >= b.y && pt.y <= (b.y + b.h);
+      const distToCenter = Math.hypot(px - (b.x + b.w * 0.5) * cw, py - (b.y + b.h * 0.5) * ch);
+      if (distToDelete <= delRadius && !(insideBox && distToCenter < distToDelete)) {
         if (this.selectedBox === b) this.selectedBox = null;
         this.boxes.splice(i, 1);
         this.render();
@@ -416,7 +363,9 @@ export class WatermarkBoxSelector {
     for (let i = this.boxes.length - 1; i >= 0; i--) {
       const b = this.boxes[i];
       const minSide = Math.min(b.w * cw, b.h * ch);
-      const cornerRadius = Math.min(maxHit, Math.max(10, minSide * 0.35));
+      const cornerRadius = Math.min(maxHit, Math.max(8, minSide * 0.35));
+      const insideBox = pt.x >= b.x && pt.x <= (b.x + b.w) && pt.y >= b.y && pt.y <= (b.y + b.h);
+      const distToCenter = Math.hypot(px - (b.x + b.w * 0.5) * cw, py - (b.y + b.h * 0.5) * ch);
       const corners = [
         { name: 'br', x: (b.x + b.w) * cw, y: (b.y + b.h) * ch },
         { name: 'bl', x: b.x * cw, y: (b.y + b.h) * ch },
@@ -425,7 +374,8 @@ export class WatermarkBoxSelector {
       ];
 
       for (const corner of corners) {
-        if (Math.hypot(px - corner.x, py - corner.y) <= cornerRadius) {
+        const distToCorner = Math.hypot(px - corner.x, py - corner.y);
+        if (distToCorner <= cornerRadius && !(insideBox && distToCenter < distToCorner)) {
           this.isResizing = true;
           this.resizingBox = b;
           this.selectedBox = b;
@@ -612,7 +562,7 @@ export class WatermarkBoxSelector {
     const rh = b.h * ch;
     const minSide = Math.min(rw, rh);
     const radius = Math.max(6, Math.min(8, minSide * 0.26));
-    const offset = radius * 0.45;
+    const offset = radius * 0.75;
     return {
       x: Math.min(cw - radius - 2, rx + rw + offset),
       y: Math.max(radius + 2, ry - offset),
